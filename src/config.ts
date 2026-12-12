@@ -43,6 +43,7 @@ function defaultConfig(): Config {
       discoveryPort: Number(process.env.DISCOVERY_PORT ?? DEFAULT_DISCOVERY_PORT),
       upstreamPort: Number(process.env.UPSTREAM_PORT ?? 8000),
       upstreamAuthToken: generateAuthToken(),
+      apiToken: process.env.API_TOKEN || generateAuthToken(),
     },
   };
 }
@@ -66,8 +67,13 @@ export function loadConfig(): Config {
         result.error.errors.map((e) => `  - ${e.path.join(".")}: ${e.message}`).join("\n"),
     );
   }
-  if (!result.data.server.upstreamAuthToken) {
-    result.data.server.upstreamAuthToken = generateAuthToken();
+  if (!result.data.server.upstreamAuthToken || !result.data.server.apiToken) {
+    if (!result.data.server.upstreamAuthToken) {
+      result.data.server.upstreamAuthToken = generateAuthToken();
+    }
+    if (!result.data.server.apiToken) {
+      result.data.server.apiToken = process.env.API_TOKEN || generateAuthToken();
+    }
     saveConfig(result.data);
   }
   return result.data;
@@ -94,6 +100,7 @@ export function getMaskedConfig(config: Config): Config {
   const masked: Config = JSON.parse(JSON.stringify(config));
   masked.nextcloud.appPassword = maskSecret(masked.nextcloud.appPassword);
   masked.server.upstreamAuthToken = maskSecret(masked.server.upstreamAuthToken);
+  masked.server.apiToken = maskSecret(masked.server.apiToken);
   masked.target.directAuthToken = maskSecret(masked.target.directAuthToken);
   return masked;
 }
@@ -139,6 +146,7 @@ export function unmaskIncoming(incoming: Config, current: Config): Config {
 
   merged.server = merged.server ?? current.server;
   merged.server.upstreamAuthToken = current.server.upstreamAuthToken;
+  merged.server.apiToken = current.server.apiToken;
   merged.server.port = current.server.port;
   merged.server.discoveryPort = current.server.discoveryPort;
   merged.server.upstreamPort = current.server.upstreamPort;

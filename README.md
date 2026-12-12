@@ -86,7 +86,7 @@ In the Web UI:
 Add to Claude Code:
 
 ```bash
-claude mcp add-json nextcloud-mcp '{"type":"url","url":"http://localhost:9650/mcp"}'
+claude mcp add-json nextcloud-mcp '{"type":"url","url":"http://localhost:9650/mcp","headers":{"Authorization":"Bearer <server.apiToken>"}}'
 ```
 
 Or via Beacon (recommended — one entry, every MCP):
@@ -169,6 +169,8 @@ The app-password is **never** returned by `GET /api/config` — it's masked as `
 | `WATCHER_SUPPRESS_AFTER_HUMAN_SEND_SEC` | Optional — pre-seeds `watcher.suppressAfterHumanSendSec` | `60` |
 | `WATCHER_CONTEXT_MESSAGES` | Optional — pre-seeds `watcher.contextMessages` (prior messages sent as context) | `20` |
 | `POLL_STATE_DIR` | Directory for `poll-state.json` | directory of `CONFIG_PATH` |
+| `API_TOKEN` | Optional — pre-seeds `server.apiToken`, the bearer token required on `/mcp`, `/talk-mcp` and `/api` | generated |
+| `BEACON_ANNOUNCE_AUTH` | Set to `true` to include the API token in the Beacon UDP announcement so Beacon can call `/mcp` (anyone who probes UDP discovery then gets it) | off |
 | `UPSTREAM_ENV_PATH` | Env file the wrapper writes for the upstream MCP | `/tmp/upstream.env` in the image (`/app/upstream.env` otherwise) |
 
 Like the `NEXTCLOUD_*` variables, the `TARGET_*` and `WATCHER_*` variables only seed the config file when it is first created; after that, the values in `config.json` (and the Web UI) win.
@@ -182,7 +184,7 @@ This project is a *companion* to the sibling `YunderaAppStore/Apps/Nextcloud` ap
 ## Security
 
 - The app-password lives in `data/config.json` (volume-mounted) and is never logged or returned via any API.
-- The Web UI has no built-in auth by default — front it with the Caddy/Yundera reverse proxy for external access.
+- `/mcp`, `/talk-mcp` and `/api/*` require `Authorization: Bearer <token>`, where the token is `server.apiToken` in `data/config.json` (generated on first start, or seeded by `API_TOKEN`). The Web UI asks for it once and keeps it in the browser's local storage. The token is not announced to Beacon unless `BEACON_ANNOUNCE_AUTH=true`, because any host that sends a UDP discovery probe receives the announcement.
 - Outbound traffic goes to:
   - the configured Nextcloud URL;
   - the LLM target used for auto-respond: the Beacon aggregator at `target.beaconUrl` (default `http://beacon:9300/mcp/`) in `auto` mode, or `target.directUrl` (with the optional bearer token) in `direct` mode. Talk messages that trigger a reply, plus up to `watcher.contextMessages` (default 20) prior messages, are sent there. Set `target.mode` to `off` or disable auto-respond to stop this;

@@ -209,6 +209,11 @@ async function main(): Promise<void> {
           ],
           port,
           path: "/mcp",
+          // Off by default: any host that sends a UDP probe receives the
+          // manifest, so announcing the token hands it to the whole network.
+          ...(process.env.BEACON_ANNOUNCE_AUTH === "true"
+            ? { auth: { type: "bearer", token: config.server.apiToken } }
+            : {}),
         },
       ],
       { listenPort: discoveryPort },

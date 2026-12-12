@@ -7,11 +7,35 @@ let currentStatus = null;
 let statusTimer = null;
 let activityTimer = null;
 
-async function api(path, opts = {}) {
+let tokenDeclined = false;
+
+function apiToken() {
+  return window.localStorage.getItem("apiToken") || "";
+}
+
+// Ask once for the API token (server.apiToken in config.json); a cancel stops
+// re-prompting until the page is reloaded.
+function askApiToken() {
+  if (tokenDeclined) return false;
+  const t = window.prompt("API token (server.apiToken in data/config.json):", "");
+  if (!t || !t.trim()) {
+    tokenDeclined = true;
+    return false;
+  }
+  window.localStorage.setItem("apiToken", t.trim());
+  return true;
+}
+
+async function api(path, opts = {}, retried = false) {
   const res = await fetch(path, {
     ...opts,
-    headers: { "Content-Type": "application/json", ...(opts.headers || {}) },
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${apiToken()}`,
+      ...(opts.headers || {}),
+    },
   });
+  if (res.status === 401 && !retried && askApiToken()) return api(path, opts, true);
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || `${res.status} ${res.statusText}`);
   return data;
@@ -208,7 +232,7 @@ function renderSnippets() {
   const origin = location.origin;
   $("#mcp-url").textContent = `${origin}/mcp`;
   $("#snippet-claude").textContent =
-    `claude mcp add-json nextcloud-mcp '{"type":"url","url":"${origin}/mcp"}'`;
+    `claude mcp add-json nextcloud-mcp '{"type":"url","url":"${origin}/mcp","headers":{"Authorization":"Bearer <server.apiToken>"}}'`;
 }
 
 async function onTest() {

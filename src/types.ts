@@ -102,12 +102,15 @@ export const ConfigSchema = z.object({
       discoveryPort: z.number().default(DEFAULT_DISCOVERY_PORT),
       upstreamPort: z.number().default(8000),
       upstreamAuthToken: z.string(),
+      /** Bearer token required on /mcp, /talk-mcp and /api. */
+      apiToken: z.string().default(""),
     })
     .default({
       port: 9650,
       discoveryPort: DEFAULT_DISCOVERY_PORT,
       upstreamPort: 8000,
       upstreamAuthToken: "",
+      apiToken: "",
     }),
 });
 

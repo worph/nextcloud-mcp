@@ -44,9 +44,10 @@ export function createMcpProxy(getConfig: () => Config): RequestHandler {
   };
 
   // Streaming pass-through: the default for every request.
+  // No `ws`: upgrades are proxied outside Express and would skip the auth
+  // middleware. MCP Streamable HTTP does not use WebSockets.
   const passThrough = createProxyMiddleware({
     ...baseOptions,
-    ws: true,
     on: { proxyReq: fixRequestBody, error: onError },
   });
 

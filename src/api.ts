@@ -2,6 +2,7 @@ import express, { type Request, type Response, Router } from "express";
 import * as path from "path";
 import { fileURLToPath } from "url";
 import { recent as recentActivity, record as recordActivity } from "./activity-log.js";
+import { requireApiToken } from "./auth.js";
 import { discoverServers } from "./beacon-discover.js";
 import {
   canReuseSecret,
@@ -46,20 +47,21 @@ export interface ApiDependencies {
 
 export function createApi(deps: ApiDependencies): express.Application {
   const app = express();
+  const auth = requireApiToken(() => deps.getConfig().server.apiToken);
 
   // /mcp parses its JSON-RPC body itself (to route Talk calls and rewrite
   // tools/list); the proxy re-serialises it upstream via fixRequestBody. The
   // limit is generous because file writes travel inline in tool arguments.
-  app.use("/mcp", express.json({ limit: "50mb" }), createMcpProxy(deps.getConfig));
+  app.use("/mcp", auth, express.json({ limit: "50mb" }), createMcpProxy(deps.getConfig));
 
   app.use(express.json({ limit: "2mb" }));
 
   // Deprecated: the Talk tools are now served on /mcp. Kept so clients
   // configured with the old endpoint keep working.
-  app.all("/talk-mcp", createTalkMcpHandler());
+  app.all("/talk-mcp", auth, createTalkMcpHandler());
 
   app.use(express.static(path.join(__dirname, "../web")));
-  app.use("/api", createApiRouter(deps));
+  app.use("/api", auth, createApiRouter(deps));
 
   app.get("/", (_req, res) => {
     res.sendFile(path.join(__dirname, "../web/index.html"));
