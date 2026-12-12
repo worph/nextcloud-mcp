@@ -98,15 +98,41 @@ export function getMaskedConfig(config: Config): Config {
   return masked;
 }
 
+/**
+ * True when a blank or masked secret should be replaced by the stored one.
+ * A stored secret is only reused when its destination is unchanged, so a
+ * caller cannot redirect it to a host of their choosing.
+ */
+export function canReuseSecret(
+  incomingSecret: string | undefined,
+  incomingDest: string | undefined,
+  storedDest: string,
+): boolean {
+  if (incomingSecret && !incomingSecret.includes("*")) return false;
+  return normalizeNextcloudUrl(incomingDest ?? "") === normalizeNextcloudUrl(storedDest ?? "");
+}
+
 export function unmaskIncoming(incoming: Config, current: Config): Config {
   const merged: Config = JSON.parse(JSON.stringify(incoming));
   if (!merged.nextcloud.appPassword || merged.nextcloud.appPassword.includes("*")) {
-    merged.nextcloud.appPassword = current.nextcloud.appPassword;
+    merged.nextcloud.appPassword = canReuseSecret(
+      merged.nextcloud.appPassword,
+      merged.nextcloud.url,
+      current.nextcloud.url,
+    )
+      ? current.nextcloud.appPassword
+      : "";
   }
 
   merged.target = merged.target ?? current.target;
   if (!merged.target.directAuthToken || merged.target.directAuthToken.includes("*")) {
-    merged.target.directAuthToken = current.target.directAuthToken;
+    merged.target.directAuthToken = canReuseSecret(
+      merged.target.directAuthToken,
+      merged.target.directUrl,
+      current.target.directUrl,
+    )
+      ? current.target.directAuthToken
+      : "";
   }
 
   merged.watcher = merged.watcher ?? current.watcher;

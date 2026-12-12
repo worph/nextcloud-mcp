@@ -4,6 +4,7 @@ import { fileURLToPath } from "url";
 import { recent as recentActivity, record as recordActivity } from "./activity-log.js";
 import { discoverServers } from "./beacon-discover.js";
 import {
+  canReuseSecret,
   getMaskedConfig,
   loadConfig,
   normalizeNextcloudUrl,
@@ -132,7 +133,17 @@ function createApiRouter(deps: ApiDependencies): Router {
       const url = body.url ?? current.nextcloud.url;
       const username = body.username ?? current.nextcloud.username;
       let appPassword = body.appPassword ?? "";
-      if (!appPassword || appPassword.includes("*")) appPassword = current.nextcloud.appPassword;
+      if (!appPassword || appPassword.includes("*")) {
+        // Only reuse the stored password against the stored host.
+        if (!canReuseSecret(appPassword, url, current.nextcloud.url)) {
+          res.json({
+            ok: false,
+            error: "Enter the app password to test a different Nextcloud URL",
+          });
+          return;
+        }
+        appPassword = current.nextcloud.appPassword;
+      }
       const result = await testNextcloudConnection(url, username, appPassword);
       res.json(result);
     } catch (err) {
@@ -238,15 +249,19 @@ function createApiRouter(deps: ApiDependencies): Router {
     try {
       const current = loadConfig();
       const incoming = (req.body ?? {}) as Partial<TargetConfig>;
+      const directUrl = incoming.directUrl ?? current.target.directUrl;
       const merged: TargetConfig = {
         mode: (incoming.mode as TargetConfig["mode"]) ?? current.target.mode,
         beaconUrl: incoming.beaconUrl ?? current.target.beaconUrl,
         toolName: incoming.toolName ?? current.target.toolName,
-        directUrl: incoming.directUrl ?? current.target.directUrl,
+        directUrl,
+        // The stored token is only reused while directUrl is unchanged.
         directAuthToken:
           incoming.directAuthToken && !incoming.directAuthToken.includes("*")
             ? incoming.directAuthToken
-            : current.target.directAuthToken,
+            : canReuseSecret(incoming.directAuthToken, directUrl, current.target.directUrl)
+              ? current.target.directAuthToken
+              : "",
         paramTemplate: incoming.paramTemplate ?? current.target.paramTemplate,
         llmToolNames: incoming.llmToolNames ?? current.target.llmToolNames,
       };

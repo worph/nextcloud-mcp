@@ -16,6 +16,9 @@ const DEFAULT_LLM_TOOL_NAMES = [
   "llm_chat",
 ];
 
+// Values written to the shell-sourced upstream env file (see upstream.ts).
+const SingleLine = z.string().regex(/^[^\n\0]*$/, "must not contain newline or NUL characters");
+
 const TargetSchema = z
   .object({
     /**
@@ -87,9 +90,9 @@ const WatcherSchema = z
 
 export const ConfigSchema = z.object({
   nextcloud: z.object({
-    url: z.string(),
-    username: z.string(),
-    appPassword: z.string(),
+    url: SingleLine,
+    username: SingleLine,
+    appPassword: SingleLine,
   }),
   target: TargetSchema,
   watcher: WatcherSchema,

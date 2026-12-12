@@ -4,7 +4,9 @@ services:
     container_name: nextcloud-mcp
     hostname: nextcloudmcp
     ports:
-      - "9650:9650"
+      # Bound to loopback: the Web UI, /api and /mcp have no built-in auth.
+      # Reach it from other hosts through a reverse proxy on mcp-net.
+      - "127.0.0.1:9650:9650"
       # UDP 9099 is only published on the mcp-net Docker network so the Beacon
       # aggregator can reach us. Host-side publishing is omitted to avoid
       # conflicts with other MCPs on the same host.
