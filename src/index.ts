@@ -3,6 +3,7 @@ import { discoverServers } from "./beacon-discover.js";
 import { loadConfig, saveConfig } from "./config.js";
 import { detectLlmServer } from "./llm-detect.js";
 import { createMultiDiscoveryResponder } from "./mcp-announce.js";
+import { flushPollState } from "./poll-state.js";
 import { getTalkTools, TALK_TOOL_NAMES } from "./talk-mcp.js";
 import * as upstream from "./upstream.js";
 import { fetchUpstreamTools } from "./upstream-tools.js";
@@ -229,6 +230,8 @@ async function main(): Promise<void> {
     } catch (err) {
       console.warn("Watcher shutdown error:", (err as Error).message);
     }
+    // process.exit drops pending timers; persist the debounced cursor write first.
+    flushPollState();
     server.close();
     process.exit(0);
   };

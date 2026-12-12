@@ -74,20 +74,35 @@ export function loadPollState(): PollState {
   }
 }
 
+function writeNow(): void {
+  if (!cache) return;
+  cache.updatedAt = Date.now();
+  try {
+    fs.writeFileSync(statePath(), JSON.stringify(cache, null, 2), { encoding: "utf-8" });
+  } catch (err) {
+    console.warn("Failed to write poll-state.json:", (err as Error).message);
+  }
+}
+
 /** Schedule a debounced write. Multiple update() calls within 1s coalesce. */
 export function savePollState(): void {
   if (!cache) return;
   if (pendingWrite) return;
   pendingWrite = setTimeout(() => {
     pendingWrite = null;
-    if (!cache) return;
-    cache.updatedAt = Date.now();
-    try {
-      fs.writeFileSync(statePath(), JSON.stringify(cache, null, 2), { encoding: "utf-8" });
-    } catch (err) {
-      console.warn("Failed to write poll-state.json:", (err as Error).message);
-    }
+    writeNow();
   }, 1000);
+}
+
+/**
+ * Write any pending debounced update synchronously. Call before
+ * `process.exit`, which would otherwise drop the pending timer.
+ */
+export function flushPollState(): void {
+  if (!pendingWrite) return;
+  clearTimeout(pendingWrite);
+  pendingWrite = null;
+  writeNow();
 }
 
 export function updateDm(token: string, patch: Partial<DmState>): void {

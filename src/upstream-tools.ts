@@ -2,10 +2,12 @@
  * Fetches the upstream MCP server's `tools/list` via the streamable-HTTP transport
  * so we can publish them in our Beacon announce payload.
  *
- * Performs the standard MCP handshake: initialize → notifications/initialized → tools/list.
+ * Performs the standard MCP handshake: initialize → notifications/initialized → tools/list,
+ * then terminates the session with DELETE so the upstream doesn't accumulate them.
  */
 
 const UPSTREAM_PORT = Number(process.env.UPSTREAM_PORT ?? 8000);
+const SESSION_DELETE_TIMEOUT_MS = 2000;
 
 function parseSseData(text: string): unknown[] {
   return text
@@ -26,6 +28,7 @@ export async function fetchUpstreamTools(timeoutMs = 8000): Promise<unknown[]> {
   const base = `http://127.0.0.1:${UPSTREAM_PORT}/mcp`;
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  let sid: string | null = null;
 
   try {
     // 1. initialize — captures session id from response header
@@ -48,12 +51,12 @@ export async function fetchUpstreamTools(timeoutMs = 8000): Promise<unknown[]> {
       signal: ctrl.signal,
     });
     if (!initRes.ok) throw new Error(`initialize ${initRes.status}`);
-    const sid = initRes.headers.get("mcp-session-id");
+    sid = initRes.headers.get("mcp-session-id");
     if (!sid) throw new Error("upstream did not return mcp-session-id");
     await initRes.text(); // drain
 
     // 2. notifications/initialized
-    await fetch(base, {
+    const notifyRes = await fetch(base, {
       method: "POST",
       headers: {
         "content-type": "application/json",
@@ -63,6 +66,8 @@ export async function fetchUpstreamTools(timeoutMs = 8000): Promise<unknown[]> {
       body: JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }),
       signal: ctrl.signal,
     });
+    await notifyRes.body?.cancel(); // release the socket
+    if (!notifyRes.ok) throw new Error(`notifications/initialized ${notifyRes.status}`);
 
     // 3. tools/list
     const listRes = await fetch(base, {
@@ -85,5 +90,18 @@ export async function fetchUpstreamTools(timeoutMs = 8000): Promise<unknown[]> {
     throw new Error("tools/list response contained no tools");
   } finally {
     clearTimeout(timer);
+    if (sid) {
+      // Best-effort session termination; own timeout since ctrl may be aborted.
+      try {
+        const delRes = await fetch(base, {
+          method: "DELETE",
+          headers: { "mcp-session-id": sid },
+          signal: AbortSignal.timeout(SESSION_DELETE_TIMEOUT_MS),
+        });
+        await delRes.body?.cancel();
+      } catch {
+        // ignore — upstream idle eviction remains the fallback
+      }
+    }
   }
 }

@@ -40,6 +40,10 @@ interface ManagerState {
 class WatcherManager {
   private rooms = new Map<string, RoomWatcher>();
   private state: ManagerState = { running: false, rescanTimer: null };
+  // Bumped by every stop(). An in-flight rescan()/start() captures the value
+  // before awaiting and bails out if it changed, so a stop always wins over
+  // work that was already in progress when it was called.
+  private generation = 0;
 
   async start(): Promise<void> {
     if (this.state.running) return;
@@ -53,8 +57,10 @@ class WatcherManager {
       return;
     }
     this.state.running = true;
+    const generation = this.generation;
     console.log("WatcherManager: starting");
     await this.rescan();
+    if (generation !== this.generation) return;
     this.state.rescanTimer = setInterval(
       () => void this.rescan().catch((err) => console.warn("rescan failed:", err)),
       RESCAN_INTERVAL_MS,
@@ -64,6 +70,7 @@ class WatcherManager {
   async stop(): Promise<void> {
     if (!this.state.running) return;
     this.state.running = false;
+    this.generation++;
     console.log("WatcherManager: stopping");
     if (this.state.rescanTimer) {
       clearInterval(this.state.rescanTimer);
@@ -82,6 +89,8 @@ class WatcherManager {
    */
   async rescan(): Promise<void> {
     if (!this.state.running) return;
+    const generation = this.generation;
+    const superseded = (): boolean => generation !== this.generation || !this.state.running;
     let rooms;
     try {
       rooms = await listConversations();
@@ -92,6 +101,7 @@ class WatcherManager {
       );
       return;
     }
+    if (superseded()) return;
 
     // Target set: every room whose type we watch, keyed by token.
     interface Desired {
@@ -116,6 +126,7 @@ class WatcherManager {
       if (!desired.has(token)) {
         console.log(`WatcherManager: stopping RoomWatcher for gone room ${token}`);
         await watcher.stop();
+        if (superseded()) return;
         this.rooms.delete(token);
       }
     }
