@@ -13,9 +13,10 @@ RUN pnpm run build && pnpm prune --prod
 # --- stage 2: final image layered on the upstream nextcloud-mcp-server ---
 # Pinned: `latest` is not safe to build on — 0.199.x moved the venv from
 # /app/.venv to /opt/venv, which breaks supervisord.conf. 0.72.3 is what the
-# 1.0.2 image shipped with. Bump deliberately and re-test (upstream also gained
-# its own talk_* tools, which mcp-proxy.ts shadows with ours).
-FROM ghcr.io/cbcoutinho/nextcloud-mcp-server:0.72.3
+# 1.0.2 image shipped with; 0.73.0 adds the deck_*_card_comment(s) tools and
+# keeps the /app/.venv layout. Bump deliberately and re-test (upstream also
+# gained its own talk_* tools, which mcp-proxy.ts shadows with ours).
+FROM ghcr.io/cbcoutinho/nextcloud-mcp-server:0.73.0
 
 USER root
 
