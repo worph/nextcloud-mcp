@@ -462,10 +462,13 @@ export async function callTalkTool(
         if (!userInput || !message) throw new Error("user and message are required");
 
         const matches = await searchUsers(userInput, 10);
-        // Prefer exact userId, then exact displayName, then a unique fuzzy match.
+        // Prefer exact userId (unique), then a unique exact displayName, then a
+        // unique fuzzy match. Several users sharing the exact displayName is
+        // ambiguous and falls through to the "Multiple users match" response.
+        const exactNames = matches.filter((m) => m.displayName === userInput);
         let resolved =
           matches.find((m) => m.userId === userInput) ??
-          matches.find((m) => m.displayName === userInput);
+          (exactNames.length === 1 ? exactNames[0] : undefined);
         if (!resolved) {
           if (matches.length === 1) {
             resolved = matches[0];
