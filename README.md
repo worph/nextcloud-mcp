@@ -97,7 +97,7 @@ claude mcp add beacon --transport http http://localhost:9300/mcp/
 
 ### Run on CasaOS / Yundera
 
-Copy `casaos/docker-compose.yml` into `YunderaAppStore/Apps/nextcloudmcp/docker-compose.yml`. It follows the same conventions as the sibling `Nextcloud` app:
+This repository does not ship a CasaOS-flavored compose file. To package it as `YunderaAppStore/Apps/nextcloudmcp/docker-compose.yml`, start from the standalone `docker-compose.yml` and adapt it to the same conventions as the sibling `Nextcloud` app:
 
 - Uses the shared external `pcs` network.
 - Mounts `/DATA/AppData/$AppID/data/` for config persistence.
@@ -158,6 +158,20 @@ The app-password is **never** returned by `GET /api/config` — it's masked as `
 | `NEXTCLOUD_HOST` | Optional — pre-seeds `nextcloud.url` if config is empty | — |
 | `NEXTCLOUD_USERNAME` | Optional — pre-seeds `nextcloud.username` | — |
 | `NEXTCLOUD_PASSWORD` | Optional — pre-seeds `nextcloud.appPassword` (use app-password, not login pw) | — |
+| `TARGET_MODE` | Optional — pre-seeds `target.mode`: `auto` (discover via Beacon), `direct` (use `TARGET_DIRECT_URL`) or `off` | `auto` |
+| `BEACON_URL` | Optional — pre-seeds `target.beaconUrl` (Beacon aggregator MCP endpoint) | `http://beacon:9300/mcp/` |
+| `TARGET_TOOL` | Optional — pre-seeds `target.toolName` (LLM tool to call) | — |
+| `TARGET_DIRECT_URL` | Optional — pre-seeds `target.directUrl` (used when `TARGET_MODE=direct`) | — |
+| `TARGET_DIRECT_AUTH_TOKEN` | Optional — pre-seeds `target.directAuthToken` (bearer token sent to the direct URL) | — |
+| `WATCHER_ENABLED` | Optional — pre-seeds `watcher.enabled`; set to `false` to start with auto-respond off | `true` |
+| `WATCHER_REPLY_PREFIX` | Optional — pre-seeds `watcher.replyPrefix` | `🤖 ` |
+| `WATCHER_LONG_POLL_TIMEOUT_SEC` | Optional — pre-seeds `watcher.longPollTimeoutSec` | `30` |
+| `WATCHER_SUPPRESS_AFTER_HUMAN_SEND_SEC` | Optional — pre-seeds `watcher.suppressAfterHumanSendSec` | `60` |
+| `WATCHER_CONTEXT_MESSAGES` | Optional — pre-seeds `watcher.contextMessages` (prior messages sent as context) | `20` |
+| `POLL_STATE_DIR` | Directory for `poll-state.json` | directory of `CONFIG_PATH` |
+| `UPSTREAM_ENV_PATH` | Env file the wrapper writes for the upstream MCP | `/tmp/upstream.env` in the image (`/app/upstream.env` otherwise) |
+
+Like the `NEXTCLOUD_*` variables, the `TARGET_*` and `WATCHER_*` variables only seed the config file when it is first created; after that, the values in `config.json` (and the Web UI) win.
 
 Setting `NEXTCLOUD_HOST` + `NEXTCLOUD_USERNAME` + `NEXTCLOUD_PASSWORD` lets the stack come up fully configured with no UI click-through — useful for CasaOS install-tips that pass values from the parent Nextcloud app.
 
@@ -168,8 +182,11 @@ This project is a *companion* to the sibling `YunderaAppStore/Apps/Nextcloud` ap
 ## Security
 
 - The app-password lives in `data/config.json` (volume-mounted) and is never logged or returned via any API.
-- The Web UI has no built-in auth by default — front it with the Caddy/Yundera reverse proxy for external access, or enable the optional `nginx-hash-lock` sidecar (see `casaos/docker-compose.yml`).
-- Outbound traffic is limited to the configured Nextcloud URL.
+- The Web UI has no built-in auth by default — front it with the Caddy/Yundera reverse proxy for external access.
+- Outbound traffic goes to:
+  - the configured Nextcloud URL;
+  - the LLM target used for auto-respond: the Beacon aggregator at `target.beaconUrl` (default `http://beacon:9300/mcp/`) in `auto` mode, or `target.directUrl` (with the optional bearer token) in `direct` mode. Talk messages that trigger a reply, plus up to `watcher.contextMessages` (default 20) prior messages, are sent there. Set `target.mode` to `off` or disable auto-respond to stop this;
+  - UDP discovery traffic (multicast `239.255.99.1` and broadcast, port `9099`) on the Docker network, for Beacon announce and LLM discovery.
 - App-passwords can be individually revoked in Nextcloud → **Settings → Security** — use this rather than rotating your main password.
 
 ## Project Layout
@@ -178,12 +195,11 @@ This project is a *companion* to the sibling `YunderaAppStore/Apps/Nextcloud` ap
 nextcloudmcp/
 ├── src/                # Node wrapper: Web UI, API, proxy, Beacon announce
 ├── web/                # Static UI (index.html, app.js)
-├── casaos/             # CasaOS-flavored docker-compose.yml
+├── docs/               # design-decisions.md (ADRs)
 ├── Dockerfile
 ├── docker-compose.yml  # Standalone dev/testing variant
 ├── supervisord.conf    # Runs upstream MCP + wrapper together
 ├── package.json
-├── IMPLEMENTATION.md
 └── README.md
 ```
 
