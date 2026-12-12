@@ -122,7 +122,3 @@ export function unmaskIncoming(incoming: Config, current: Config): Config {
 export function normalizeNextcloudUrl(url: string): string {
   return url.trim().replace(/\/+$/, "");
 }
-
-export function getConfigPath(): string {
-  return CONFIG_PATH;
-}

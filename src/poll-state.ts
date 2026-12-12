@@ -100,16 +100,3 @@ export function updateDm(token: string, patch: Partial<DmState>): void {
   state.dms[token] = { ...existing, ...patch };
   savePollState();
 }
-
-export function removeDm(token: string): void {
-  const state = loadPollState();
-  if (state.dms[token]) {
-    delete state.dms[token];
-    savePollState();
-  }
-}
-
-export function reset(): void {
-  cache = empty();
-  savePollState();
-}

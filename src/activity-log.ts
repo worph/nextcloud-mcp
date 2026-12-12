@@ -48,7 +48,3 @@ export function record(evt: Omit<ActivityEvent, "timestamp">): void {
 export function recent(limit = MAX_EVENTS): ActivityEvent[] {
   return buffer.slice(-limit).reverse();
 }
-
-export function clear(): void {
-  buffer.length = 0;
-}

@@ -46,10 +46,6 @@ export interface Announcement {
   auth?: { type: string; token: string };
 }
 
-export interface DiscoveryResponderOptions extends Announcement {
-  listenPort?: number;
-}
-
 function manifestFor(a: Announcement): string {
   const payload: Record<string, unknown> = {
     type: "announce",
@@ -114,12 +110,4 @@ export function createMultiDiscoveryResponder(
   });
 
   return socket;
-}
-
-/**
- * Back-compat single-server helper — delegates to the multi responder.
- */
-export function createDiscoveryResponder(opts: DiscoveryResponderOptions): dgram.Socket {
-  const { listenPort, ...rest } = opts;
-  return createMultiDiscoveryResponder([rest], { listenPort });
 }

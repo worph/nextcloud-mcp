@@ -61,7 +61,3 @@ export async function health(): Promise<boolean> {
     clearTimeout(timer);
   }
 }
-
-export function upstreamPort(): number {
-  return UPSTREAM_PORT;
-}
