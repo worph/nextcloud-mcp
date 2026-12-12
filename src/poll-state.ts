@@ -12,8 +12,6 @@
  *         "lastPollAt": 1776712000
  *       }
  *     },
- *     "lastSeenNotificationId": 12345,
- *     "mentionLoopLastPollAt": 1776711980,
  *     "updatedAt": 1776712000
  *   }
  */

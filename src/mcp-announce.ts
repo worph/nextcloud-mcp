@@ -4,6 +4,11 @@
  */
 import * as dgram from "dgram";
 
+/** Multicast group Beacon probes are sent to; responder and scanner must agree. */
+export const BEACON_MULTICAST_GROUP = "239.255.99.1";
+/** Default UDP port the discovery responder listens on and probes target. */
+export const DEFAULT_DISCOVERY_PORT = 9099;
+
 // Ack mode: when a discovery request carries `ack`, reply with 8 bytes —
 // "BCNA" + the FNV-1a 32-bit hash of the manifest, big-endian — and send the
 // manifest itself only when Beacon asks for it 1:1 with
@@ -67,7 +72,7 @@ export function createMultiDiscoveryResponder(
   announcements: Announcement[],
   opts: { listenPort?: number } = {},
 ): dgram.Socket {
-  const listenPort = opts.listenPort ?? 9099;
+  const listenPort = opts.listenPort ?? DEFAULT_DISCOVERY_PORT;
   const socket = dgram.createSocket({ type: "udp4", reuseAddr: true });
 
   socket.on("message", (data, rinfo) => {
@@ -98,13 +103,13 @@ export function createMultiDiscoveryResponder(
 
   socket.bind(listenPort, "0.0.0.0", () => {
     try {
-      socket.addMembership("239.255.99.1");
+      socket.addMembership(BEACON_MULTICAST_GROUP);
     } catch (err) {
       console.warn("Failed to join multicast group (continuing):", err);
     }
     const names = announcements.map((a) => a.name).join(", ");
     console.log(
-      `Discovery responder listening on UDP :${listenPort} (multicast 239.255.99.1) for: ${names}`,
+      `Discovery responder listening on UDP :${listenPort} (multicast ${BEACON_MULTICAST_GROUP}) for: ${names}`,
     );
   });
 

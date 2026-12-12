@@ -6,6 +6,7 @@
  * discovery responder) so the kernel can deliver responses only to us.
  */
 import * as dgram from "dgram";
+import { BEACON_MULTICAST_GROUP, DEFAULT_DISCOVERY_PORT } from "./mcp-announce.js";
 
 export interface DiscoveredServer {
   name: string;
@@ -23,7 +24,7 @@ export async function discoverServers(
   opts: { timeoutMs?: number; probePort?: number } = {},
 ): Promise<DiscoveredServer[]> {
   const timeoutMs = opts.timeoutMs ?? 2000;
-  const probePort = opts.probePort ?? 9099;
+  const probePort = opts.probePort ?? DEFAULT_DISCOVERY_PORT;
 
   return new Promise((resolve) => {
     const socket = dgram.createSocket({ type: "udp4", reuseAddr: true });
@@ -47,7 +48,7 @@ export async function discoverServers(
         if (msg.type !== "announce" || typeof msg.name !== "string") return;
         const name = msg.name;
         const path = (typeof msg.path === "string" ? msg.path : "/mcp") || "/mcp";
-        const port = typeof msg.port === "number" ? msg.port : 9099;
+        const port = typeof msg.port === "number" ? msg.port : DEFAULT_DISCOVERY_PORT;
         const url = `http://${rinfo.address}:${port}${path}`;
         const tools = Array.isArray(msg.tools)
           ? (msg.tools as unknown[])
@@ -91,7 +92,7 @@ export async function discoverServers(
       // Send to multicast group AND broadcast — covers networks where one
       // delivery path is blocked.
       try {
-        socket.send(probe, probePort, "239.255.99.1");
+        socket.send(probe, probePort, BEACON_MULTICAST_GROUP);
       } catch {
         /* ignore */
       }

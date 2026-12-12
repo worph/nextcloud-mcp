@@ -1,6 +1,6 @@
 /**
- * Shared reply pipeline for incoming Talk messages. Called from both the
- * DM long-poll watcher and the @mention notifications watcher.
+ * Shared reply pipeline for incoming Talk messages. Called from the
+ * RoomWatcher long-poll loop.
  *
  * Flow: placeholder → LLM via Beacon → edit placeholder in place.
  * Activity events are written so the Web UI surfaces what's happening.

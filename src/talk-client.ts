@@ -51,7 +51,7 @@ export interface TalkMessage {
 
 /**
  * Bounded set of message ids the wrapper itself has posted or edited via
- * this client. DmWatcher consults this when a self-actor message appears in
+ * this client. RoomWatcher consults this when a self-actor message appears in
  * the long-poll: if the id is ours we skip and do NOT trigger the
  * "suppress after human send" window. Without this, every one of our own
  * replies would be mistaken for the user typing from another client and

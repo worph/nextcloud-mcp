@@ -9,7 +9,7 @@
  *                        (direct @Mael, not @all / @here / @group).
  *
  * Holds a single outbound HTTP connection open for up to
- * `dmLongPollTimeoutSec` seconds against Nextcloud Talk's chat endpoint
+ * `watcher.longPollTimeoutSec` seconds against Nextcloud Talk's chat endpoint
  * (`lookIntoFuture=1`). Works regardless of the user's presence/read state
  * — unlike notification-feed polling, which Nextcloud silently suppresses
  * for conversations the user is actively viewing.
