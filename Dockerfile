@@ -3,12 +3,11 @@
 # --- stage 1: build the Node wrapper ---
 FROM node:20-alpine AS build
 WORKDIR /wrapper
-RUN corepack enable
-COPY package.json pnpm-lock.yaml* ./
-RUN pnpm install --frozen-lockfile || pnpm install
+COPY package.json package-lock.json ./
+RUN npm ci --no-audit --no-fund
 COPY tsconfig.json ./
 COPY src/ ./src/
-RUN pnpm run build && pnpm prune --prod
+RUN npm run build && npm prune --omit=dev
 
 # --- stage 2: final image layered on the upstream nextcloud-mcp-server ---
 # Pinned: `latest` is not safe to build on — 0.199.x moved the venv from
