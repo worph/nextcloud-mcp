@@ -8,6 +8,11 @@ const execFileP = promisify(execFile);
 const ENV_PATH = process.env.UPSTREAM_ENV_PATH ?? "/app/upstream.env";
 const UPSTREAM_PORT = Number(process.env.UPSTREAM_PORT ?? 8000);
 
+/** Port the wrapped nextcloud-mcp-server listens on (UPSTREAM_PORT, default 8000). */
+export function upstreamPort(): number {
+  return UPSTREAM_PORT;
+}
+
 export interface UpstreamEnv {
   url: string;
   username: string;

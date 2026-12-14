@@ -18,6 +18,8 @@ import type { Config } from "./types.js";
  */
 export function createMcpProxy(getConfig: () => Config): RequestHandler {
   const baseOptions: Options = {
+    // Placeholder only: `router` below overrides it on every request with
+    // cfg.server.upstreamPort.
     target: "http://127.0.0.1:8000",
     changeOrigin: true,
     xfwd: false,

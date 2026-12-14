@@ -6,7 +6,8 @@
  * then terminates the session with DELETE so the upstream doesn't accumulate them.
  */
 
-const UPSTREAM_PORT = Number(process.env.UPSTREAM_PORT ?? 8000);
+import { upstreamPort } from "./upstream.js";
+
 const SESSION_DELETE_TIMEOUT_MS = 2000;
 
 function parseSseData(text: string): unknown[] {
@@ -25,7 +26,7 @@ function parseSseData(text: string): unknown[] {
 }
 
 export async function fetchUpstreamTools(timeoutMs = 8000): Promise<unknown[]> {
-  const base = `http://127.0.0.1:${UPSTREAM_PORT}/mcp`;
+  const base = `http://127.0.0.1:${upstreamPort()}/mcp`;
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   let sid: string | null = null;
