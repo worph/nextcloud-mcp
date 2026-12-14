@@ -143,15 +143,24 @@ export class RoomWatcher {
           timeoutSec,
           this.ctrl.signal,
         );
+        if (!result.idle) {
+          // At-most-once per message: persist each message's id just before
+          // handling it, so a crash or throw mid-batch drops only the message
+          // in flight, not the unhandled rest of the batch.
+          for (const msg of result.messages) {
+            updateDm(this.token, {
+              lastKnownMessageId: msg.id,
+              lastPollAt: Date.now(),
+            });
+            cursor = msg.id;
+            await this.handleMessage(msg);
+          }
+        }
         updateDm(this.token, {
           lastKnownMessageId: result.nextCursor,
           lastPollAt: Date.now(),
         });
         cursor = result.nextCursor;
-
-        if (!result.idle) {
-          for (const msg of result.messages) await this.handleMessage(msg);
-        }
       } catch (err) {
         if (this.ctrl.signal.aborted) return;
         const msg = err instanceof Error ? err.message : String(err);

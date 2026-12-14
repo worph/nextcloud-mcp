@@ -113,10 +113,10 @@ themselves, not a separate bot actor**. We prepend `🤖 ` (configurable via
 **Cost:**
 - Group-chat mentions see up to `notificationPollSec` of latency (~20 s).
   DMs stay near-instant via long-poll.
-- Delivery is at-most-once, by choice. `RoomWatcher` saves the cursor as
-  soon as a batch is fetched, before its messages are answered. A crash or
-  an error in the middle of a batch therefore drops the unanswered rest of
-  that batch: we prefer never replying over replying twice.
+- Delivery is at-most-once, by choice. `RoomWatcher` saves each message's
+  id as the cursor just before answering it. A crash or an error while a
+  message is being answered therefore drops that one message (the rest of
+  the batch is polled again): we prefer never replying over replying twice.
 - AI replies use the user's own identity. For shared chats this may surprise
   other participants who don't know about the bot. Mitigated by the
   `replyPrefix` banner on every reply.

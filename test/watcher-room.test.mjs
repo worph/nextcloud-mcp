@@ -1,0 +1,72 @@
+// Regression tests for RoomWatcher cursor handling when a batch fails partway.
+// Runs against the compiled output: `npm test` (builds first).
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+const dir = mkdtempSync(join(tmpdir(), "watcher-test-"));
+process.env.CONFIG_PATH = join(dir, "config.json");
+process.env.POLL_STATE_DIR = dir;
+process.env.NEXTCLOUD_HOST = "https://cloud.example.test";
+process.env.NEXTCLOUD_USERNAME = "bot";
+process.env.TARGET_MODE = "off";
+
+const { RoomWatcher } = await import("../dist/watcher-room.js");
+const { loadPollState } = await import("../dist/poll-state.js");
+const { recent } = await import("../dist/activity-log.js");
+
+const msg = (id, message) => ({
+  id,
+  token: "tok",
+  actorType: "users",
+  actorId: "alice",
+  actorDisplayName: "Alice",
+  timestamp: id,
+  message,
+  messageType: "comment",
+});
+
+async function waitFor(pred, ms = 10_000) {
+  const end = Date.now() + ms;
+  while (!pred()) {
+    if (Date.now() > end) throw new Error("timed out");
+    await new Promise((r) => setTimeout(r, 20));
+  }
+}
+
+test("a throw mid-batch does not skip the rest of the batch", async () => {
+  // Message 101 makes handle() throw (message is not a string).
+  const batch = [msg(101, null), msg(102, "two"), msg(103, "three")];
+  const polls = [];
+  globalThis.fetch = async (url, init = {}) => {
+    const u = new URL(String(url));
+    const since = Number(u.searchParams.get("lastKnownMessageId"));
+    polls.push({ since, saved: loadPollState().dms.tok?.lastKnownMessageId });
+    if (polls.length >= 3) {
+      return new Promise((_, reject) => {
+        init.signal.addEventListener("abort", () => reject(new Error("aborted")));
+      });
+    }
+    const data = batch.filter((m) => m.id > since);
+    const headers = { "Content-Type": "application/json", "X-Chat-Last-Given": "103" };
+    if (data.length === 0) return new Response(null, { status: 304, headers });
+    return new Response(JSON.stringify({ ocs: { data } }), { status: 200, headers });
+  };
+
+  const w = new RoomWatcher("tok", "Alice", 1, { initialCursor: 100 });
+  w.start();
+  try {
+    await waitFor(() => polls.length >= 3);
+  } finally {
+    await w.stop();
+  }
+
+  assert.equal(polls[0].since, 100);
+  assert.equal(polls[1].since, 101, "next poll resumes after the failed message");
+  assert.equal(polls[1].saved, 101, "persisted cursor does not skip unhandled messages");
+  const handled = recent().filter((e) => e.kind === "dm_accepted").map((e) => e.excerpt);
+  assert.ok(handled.includes("two") && handled.includes("three"), `handled: ${handled}`);
+  assert.equal(loadPollState().dms.tok.lastKnownMessageId, 103);
+});
