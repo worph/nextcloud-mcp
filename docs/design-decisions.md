@@ -106,13 +106,17 @@ themselves, not a separate bot actor**. We prepend `🤖 ` (configurable via
 **Good:**
 - Zero server-side CLI. Install → paste app-password → flip toggle.
 - No public URL required. No HMAC, no webhook handler, no `cloudflared`.
-- Gapless restarts — Talk's `lastKnownMessageId` cursor replays any messages
+- Restart replay — Talk's `lastKnownMessageId` cursor replays any messages
   sent while the wrapper was down (persisted in `data/poll-state.json`).
 - Works on any Talk version (not just 17.1+).
 
 **Cost:**
 - Group-chat mentions see up to `notificationPollSec` of latency (~20 s).
   DMs stay near-instant via long-poll.
+- Delivery is at-most-once, by choice. `RoomWatcher` saves the cursor as
+  soon as a batch is fetched, before its messages are answered. A crash or
+  an error in the middle of a batch therefore drops the unanswered rest of
+  that batch: we prefer never replying over replying twice.
 - AI replies use the user's own identity. For shared chats this may surprise
   other participants who don't know about the bot. Mitigated by the
   `replyPrefix` banner on every reply.
