@@ -5,10 +5,13 @@ import { promisify } from "util";
 
 const execFileP = promisify(execFile);
 
-const ENV_PATH = process.env.UPSTREAM_ENV_PATH ?? "/app/upstream.env";
-const UPSTREAM_PORT = Number(process.env.UPSTREAM_PORT ?? 8000);
+/** Default port of the wrapped nextcloud-mcp-server when UPSTREAM_PORT is unset. */
+export const DEFAULT_UPSTREAM_PORT = 8000;
 
-/** Port the wrapped nextcloud-mcp-server listens on (UPSTREAM_PORT, default 8000). */
+const ENV_PATH = process.env.UPSTREAM_ENV_PATH ?? "/app/upstream.env";
+const UPSTREAM_PORT = Number(process.env.UPSTREAM_PORT ?? DEFAULT_UPSTREAM_PORT);
+
+/** Port the wrapped nextcloud-mcp-server listens on (UPSTREAM_PORT, default DEFAULT_UPSTREAM_PORT). */
 export function upstreamPort(): number {
   return UPSTREAM_PORT;
 }

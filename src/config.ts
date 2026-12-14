@@ -3,6 +3,7 @@ import * as fs from "fs";
 import * as path from "path";
 import { Config, ConfigSchema } from "./types.js";
 import { DEFAULT_DISCOVERY_PORT } from "./mcp-announce.js";
+import { DEFAULT_UPSTREAM_PORT } from "./upstream.js";
 
 const CONFIG_PATH = process.env.CONFIG_PATH || path.join(process.cwd(), "data/config.json");
 
@@ -41,7 +42,7 @@ function defaultConfig(): Config {
     server: {
       port: Number(process.env.PORT ?? 9650),
       discoveryPort: Number(process.env.DISCOVERY_PORT ?? DEFAULT_DISCOVERY_PORT),
-      upstreamPort: Number(process.env.UPSTREAM_PORT ?? 8000),
+      upstreamPort: Number(process.env.UPSTREAM_PORT ?? DEFAULT_UPSTREAM_PORT),
       upstreamAuthToken: generateAuthToken(),
       apiToken: process.env.API_TOKEN || generateAuthToken(),
     },

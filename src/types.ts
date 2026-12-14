@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { DEFAULT_DISCOVERY_PORT } from "./mcp-announce.js";
+import { DEFAULT_UPSTREAM_PORT } from "./upstream.js";
 
 const DEFAULT_PARAM_TEMPLATE: Record<string, string> = {
   // Most LLM MCPs (claude-code-container, OpenAI-style wrappers, telegram-mcp's
@@ -100,7 +101,7 @@ export const ConfigSchema = z.object({
     .object({
       port: z.number().default(9650),
       discoveryPort: z.number().default(DEFAULT_DISCOVERY_PORT),
-      upstreamPort: z.number().default(8000),
+      upstreamPort: z.number().default(DEFAULT_UPSTREAM_PORT),
       upstreamAuthToken: z.string(),
       /** Bearer token required on /mcp, /talk-mcp and /api. */
       apiToken: z.string().default(""),
@@ -108,7 +109,7 @@ export const ConfigSchema = z.object({
     .default({
       port: 9650,
       discoveryPort: DEFAULT_DISCOVERY_PORT,
-      upstreamPort: 8000,
+      upstreamPort: DEFAULT_UPSTREAM_PORT,
       upstreamAuthToken: "",
       apiToken: "",
     }),
