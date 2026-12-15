@@ -25,8 +25,16 @@ USER root
 # Upstream is Debian trixie, whose apt nodejs is v20.x (EOL), so the Node 26
 # binary is copied from the official node:26-trixie-slim image instead.
 # libatomic1 and libstdc++6 are the shared libraries that binary links against.
+# Versions are pinned to what trixie (incl. trixie-security) serves, so two
+# builds of the same commit install the same packages. When Debian supersedes
+# one (e.g. a curl security update) the build fails: bump the pin deliberately.
 RUN apt-get update \
- && apt-get install -y --no-install-recommends libatomic1 libstdc++6 supervisor ca-certificates curl \
+ && apt-get install -y --no-install-recommends \
+      libatomic1=14.2.0-19 \
+      libstdc++6=14.2.0-19 \
+      supervisor=4.2.5-3 \
+      ca-certificates=20250419+deb13u1 \
+      curl=8.14.1-2+deb13u7 \
  && rm -rf /var/lib/apt/lists/*
 COPY --from=node-runtime /usr/local/bin/node /usr/local/bin/node
 
