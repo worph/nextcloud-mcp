@@ -9,6 +9,9 @@ COPY tsconfig.json ./
 COPY src/ ./src/
 RUN npm run build && npm prune --omit=dev
 
+# Node 26 runtime for the final image (trixie's apt nodejs is v20.x, EOL).
+FROM node:26-trixie-slim AS node-runtime
+
 # --- stage 2: final image layered on the upstream nextcloud-mcp-server ---
 # Pinned: `latest` is not safe to build on — 0.199.x moved the venv from
 # /app/.venv to /opt/venv, which breaks supervisord.conf. 0.72.3 is what the
@@ -19,11 +22,13 @@ FROM ghcr.io/cbcoutinho/nextcloud-mcp-server:0.73.0
 
 USER root
 
-# Upstream is Debian trixie — install Node 20 + supervisor + curl via apt.
-# nodejs in trixie is v20.x, new enough for built-in fetch (Node >=18).
+# Upstream is Debian trixie, whose apt nodejs is v20.x (EOL), so the Node 26
+# binary is copied from the official node:26-trixie-slim image instead.
+# libatomic1 and libstdc++6 are the shared libraries that binary links against.
 RUN apt-get update \
- && apt-get install -y --no-install-recommends nodejs supervisor ca-certificates curl \
+ && apt-get install -y --no-install-recommends libatomic1 libstdc++6 supervisor ca-certificates curl \
  && rm -rf /var/lib/apt/lists/*
+COPY --from=node-runtime /usr/local/bin/node /usr/local/bin/node
 
 # Wrapper lives at /wrapper so /app stays owned by the upstream as-shipped.
 WORKDIR /wrapper
