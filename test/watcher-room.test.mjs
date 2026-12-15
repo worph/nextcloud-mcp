@@ -16,6 +16,7 @@ process.env.TARGET_MODE = "off";
 const { RoomWatcher } = await import("../dist/watcher-room.js");
 const { loadPollState } = await import("../dist/poll-state.js");
 const { recent } = await import("../dist/activity-log.js");
+const { sendMessage } = await import("../dist/talk-client.js");
 
 const msg = (id, message) => ({
   id,
@@ -69,4 +70,47 @@ test("a throw mid-batch does not skip the rest of the batch", async () => {
   const handled = recent().filter((e) => e.kind === "dm_accepted").map((e) => e.excerpt);
   assert.ok(handled.includes("two") && handled.includes("three"), `handled: ${handled}`);
   assert.equal(loadPollState().dms.tok.lastKnownMessageId, 103);
+});
+
+test("own message is skipped even when its actorId differs from the login name", async () => {
+  // Login name is "bot" (NEXTCLOUD_USERNAME) but Talk reports the uid "Bot".
+  const own = { ...msg(201, "reply"), token: "tok2", actorId: "Bot" };
+  let polls = 0;
+  globalThis.fetch = async (url, init = {}) => {
+    const u = new URL(String(url));
+    if ((init.method ?? "GET") === "POST") {
+      return new Response(
+        JSON.stringify({ ocs: { meta: { status: "ok", statuscode: 200, message: "OK" }, data: own } }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    }
+    polls++;
+    const since = Number(u.searchParams.get("lastKnownMessageId"));
+    if (since >= 201) {
+      return new Promise((_, reject) => {
+        init.signal.addEventListener("abort", () => reject(new Error("aborted")));
+      });
+    }
+    return new Response(JSON.stringify({ ocs: { data: [own] } }), {
+      status: 200,
+      headers: { "Content-Type": "application/json", "X-Chat-Last-Given": "201" },
+    });
+  };
+
+  // The bot posts a reply; Talk echoes it back on the next long-poll.
+  await sendMessage("tok2", "reply");
+  const w = new RoomWatcher("tok2", "Alice", 1, { initialCursor: 200 });
+  w.start();
+  try {
+    await waitFor(() => polls >= 2);
+  } finally {
+    await w.stop();
+  }
+
+  const events = recent().filter((e) => e.conversationToken === "tok2");
+  assert.ok(!events.some((e) => e.kind === "dm_accepted"), "bot must not answer its own reply");
+  assert.ok(
+    events.some((e) => e.kind === "message_skipped" && e.detail === "own_bot_message"),
+    `events: ${JSON.stringify(events)}`,
+  );
 });

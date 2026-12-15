@@ -31,6 +31,11 @@ export interface RoomWatcherOptions {
    * room's current lastMessage.id so first boot doesn't replay history.
    */
   initialCursor?: number;
+  /**
+   * Canonical Nextcloud uid of the bot account, as Talk reports it in
+   * `actorId`. Defaults to the configured login name.
+   */
+  selfId?: string;
 }
 
 /**
@@ -62,6 +67,7 @@ export class RoomWatcher {
   private running = false;
   private loopPromise: Promise<void> | null = null;
   private readonly initialCursor: number;
+  private readonly selfId: string | undefined;
   // When a human posts from another client (same userId but not our own id),
   // we suppress auto-response for `watcher.suppressAfterHumanSendSec` seconds.
   private suppressUntil = 0;
@@ -76,6 +82,7 @@ export class RoomWatcher {
     this.displayName = displayName;
     this.roomType = roomType;
     this.initialCursor = options.initialCursor ?? 0;
+    this.selfId = options.selfId;
   }
 
   start(): void {
@@ -172,26 +179,36 @@ export class RoomWatcher {
 
   private async handleMessage(msg: TalkMessage): Promise<void> {
     const cfg = loadConfig();
-    const selfId = cfg.nextcloud.username;
+    const selfId = this.selfId || cfg.nextcloud.username;
 
     // Skip system messages (edits, deletes, joins). Only regular chat.
     if (msg.messageType !== "comment") return;
 
-    // Self-actor: if the id is in our ownMessageIds set, we posted it —
-    // skip silently. Otherwise it's the user from another client; skip AND
-    // open a suppression window so we don't butt in while they're typing.
-    if (msg.actorType === "users" && msg.actorId === selfId) {
-      const ours = isOwnMessageId(msg.id);
-      if (!ours) {
-        this.suppressUntil =
-          Date.now() + cfg.watcher.suppressAfterHumanSendSec * 1000;
-      }
+    // We posted it (id is in our ownMessageIds set): skip silently, whatever
+    // the actorId says, so a self-id mismatch can never make us answer
+    // our own replies.
+    if (isOwnMessageId(msg.id)) {
       recordActivity({
         kind: "message_skipped",
         conversationToken: this.token,
         conversationName: this.displayName,
         actorId: msg.actorId,
-        detail: ours ? "own_bot_message" : "self_message_suppress",
+        detail: "own_bot_message",
+      });
+      return;
+    }
+
+    // Self-actor but not our id: the user from another client. Skip AND
+    // open a suppression window so we don't butt in while they're typing.
+    if (msg.actorType === "users" && msg.actorId === selfId) {
+      this.suppressUntil =
+        Date.now() + cfg.watcher.suppressAfterHumanSendSec * 1000;
+      recordActivity({
+        kind: "message_skipped",
+        conversationToken: this.token,
+        conversationName: this.displayName,
+        actorId: msg.actorId,
+        detail: "self_message_suppress",
       });
       return;
     }

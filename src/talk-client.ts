@@ -127,6 +127,17 @@ async function ocsRequest<T>(
   }
 }
 
+/**
+ * Canonical Nextcloud user id of the authenticated account. Talk reports
+ * `actorId` and mention ids as this uid, which can differ from the login
+ * name used for Basic auth (email login, letter case, LDAP attribute).
+ */
+export async function getCurrentUserId(): Promise<string> {
+  const data = await ocsRequest<{ id?: string }>("GET", "/ocs/v1.php/cloud/user");
+  if (!data?.id) throw new Error("cloud/user returned no id");
+  return data.id;
+}
+
 export async function listConversations(): Promise<TalkConversation[]> {
   return ocsRequest<TalkConversation[]>(
     "GET",

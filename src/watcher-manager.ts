@@ -15,7 +15,7 @@
 import { record as recordActivity } from "./activity-log.js";
 import { loadConfig } from "./config.js";
 import { loadPollState } from "./poll-state.js";
-import { getMessages, listConversations } from "./talk-client.js";
+import { getCurrentUserId, getMessages, listConversations } from "./talk-client.js";
 import { RoomWatcher } from "./watcher-room.js";
 
 const RESCAN_INTERVAL_MS = 5 * 60 * 1000;
@@ -47,6 +47,8 @@ class WatcherManager {
   // Unix seconds at which the last successful scan listed the rooms. Null
   // until the first scan after start(), whose rooms skip existing history.
   private lastScanAt: number | null = null;
+  // Canonical uid of the bot account (Talk's actorId), resolved at start().
+  private selfId: string | undefined;
 
   async start(): Promise<void> {
     if (this.state.running) return;
@@ -63,6 +65,18 @@ class WatcherManager {
     this.lastScanAt = null;
     const generation = this.generation;
     console.log("WatcherManager: starting");
+    // The login name may differ from the uid Talk reports (email login,
+    // letter case, LDAP). Resolve it once; fall back to the login name.
+    try {
+      this.selfId = await getCurrentUserId();
+    } catch (err) {
+      console.warn(
+        "WatcherManager: could not resolve Nextcloud user id, using login name:",
+        err instanceof Error ? err.message : String(err),
+      );
+      this.selfId = cfg.nextcloud.username;
+    }
+    if (generation !== this.generation) return;
     await this.rescan();
     if (generation !== this.generation) return;
     this.state.rescanTimer = setInterval(
@@ -184,6 +198,7 @@ class WatcherManager {
         );
         const w = new RoomWatcher(token, meta.displayName, meta.type, {
           initialCursor,
+          selfId: this.selfId,
         });
         this.rooms.set(token, w);
         w.start();
