@@ -72,6 +72,10 @@ export class RoomWatcher {
   // we suppress auto-response for `watcher.suppressAfterHumanSendSec` seconds.
   private suppressUntil = 0;
 
+  /** Poll-error backoff: 3 s doubling to a 5 min cap, with jitter. */
+  private static readonly RETRY_BASE_MS = 3000;
+  private static readonly RETRY_MAX_MS = 5 * 60 * 1000;
+
   constructor(
     token: string,
     displayName: string,
@@ -140,6 +144,7 @@ export class RoomWatcher {
       lastPollAt: Date.now(),
     });
 
+    let failures = 0;
     while (this.running) {
       const cfg = loadConfig();
       const timeoutSec = cfg.watcher.longPollTimeoutSec;
@@ -150,6 +155,7 @@ export class RoomWatcher {
           timeoutSec,
           this.ctrl.signal,
         );
+        failures = 0;
         if (!result.idle) {
           // At-most-once per message: persist each message's id just before
           // handling it, so a crash or throw mid-batch drops only the message
@@ -171,8 +177,18 @@ export class RoomWatcher {
       } catch (err) {
         if (this.ctrl.signal.aborted) return;
         const msg = err instanceof Error ? err.message : String(err);
-        console.warn(`RoomWatcher[${this.token}] poll error:`, msg);
-        await this.sleep(3000);
+        const backoff = Math.min(
+          RoomWatcher.RETRY_BASE_MS * 2 ** failures,
+          RoomWatcher.RETRY_MAX_MS,
+        );
+        failures++;
+        // Jitter so watchers that fail together do not retry in lockstep.
+        const delay = Math.round(backoff * (0.5 + Math.random() * 0.5));
+        console.warn(
+          `RoomWatcher[${this.token}] poll error (retry in ${delay} ms):`,
+          msg,
+        );
+        await this.sleep(delay);
       }
     }
   }

@@ -679,9 +679,46 @@ export async function callTalkTool(
 interface SessionEntry {
   server: Server;
   transport: StreamableHTTPServerTransport;
+  lastUsed: number;
 }
 
 const sessions = new Map<string, SessionEntry>();
+
+// Clients often never send the DELETE that closes a session, so idle
+// sessions are swept and the map is capped.
+const SESSION_IDLE_MS = 30 * 60 * 1000;
+const SESSION_SWEEP_MS = 60 * 1000;
+const MAX_SESSIONS = 100;
+let sweepTimer: NodeJS.Timeout | null = null;
+
+function evictSession(sid: string): void {
+  const entry = sessions.get(sid);
+  if (!entry) return;
+  sessions.delete(sid);
+  entry.transport.close().catch((err: unknown) => {
+    const msg = err instanceof Error ? err.message : String(err);
+    console.warn(`talk-mcp: closing session ${sid} failed:`, msg);
+  });
+}
+
+function sweepIdleSessions(): void {
+  const cutoff = Date.now() - SESSION_IDLE_MS;
+  for (const [sid, entry] of sessions) {
+    if (entry.lastUsed < cutoff) evictSession(sid);
+  }
+}
+
+function evictOldestSession(): void {
+  let oldestSid: string | undefined;
+  let oldest = Infinity;
+  for (const [sid, entry] of sessions) {
+    if (entry.lastUsed < oldest) {
+      oldest = entry.lastUsed;
+      oldestSid = sid;
+    }
+  }
+  if (oldestSid) evictSession(oldestSid);
+}
 
 function isInitializeRequest(body: unknown): boolean {
   if (Array.isArray(body)) return body.some(isInitializeRequest);
@@ -698,6 +735,10 @@ function isInitializeRequest(body: unknown): boolean {
  * SDK's built-in state-machine (initialize → initialized → tools/*) works.
  */
 export function createTalkMcpHandler(): RequestHandler {
+  if (!sweepTimer) {
+    sweepTimer = setInterval(sweepIdleSessions, SESSION_SWEEP_MS);
+    sweepTimer.unref();
+  }
   return async (req, res) => {
     try {
       const body = (req as unknown as { body?: unknown }).body;
@@ -719,18 +760,20 @@ export function createTalkMcpHandler(): RequestHandler {
         const transport = new StreamableHTTPServerTransport({
           sessionIdGenerator: () => randomUUID(),
           onsessioninitialized: (sid) => {
+            while (sessions.size >= MAX_SESSIONS) evictOldestSession();
             sessions.set(sid, entry!);
           },
         });
         const server = createTalkServer();
         await server.connect(transport);
-        entry = { server, transport };
+        entry = { server, transport, lastUsed: Date.now() };
         transport.onclose = () => {
           const sid = transport.sessionId;
           if (sid) sessions.delete(sid);
         };
       }
 
+      entry.lastUsed = Date.now();
       await entry.transport.handleRequest(req, res, body);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
