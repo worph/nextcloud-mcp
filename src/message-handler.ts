@@ -32,7 +32,13 @@ async function fetchHistory(
   limit: number,
 ): Promise<TalkMessage[]> {
   // Pull a few extra — placeholders and the trigger itself get filtered out.
-  const fetched = await talkGetMessages(conversationToken, { limit: limit + 5 });
+  // Only messages older than the trigger: later ones (still queued in the
+  // same long-poll batch) are not earlier conversation.
+  const fetched = await talkGetMessages(conversationToken, {
+    limit: limit + 5,
+    lookIntoFuture: false,
+    lastKnownMessageId: triggerMessageId,
+  });
   const filtered = fetched.filter((m) => {
     if (m.messageType !== "comment") return false;
     if (m.id === triggerMessageId) return false;

@@ -15,7 +15,7 @@
 import { record as recordActivity } from "./activity-log.js";
 import { loadConfig } from "./config.js";
 import { loadPollState } from "./poll-state.js";
-import { listConversations } from "./talk-client.js";
+import { getMessages, listConversations } from "./talk-client.js";
 import { RoomWatcher } from "./watcher-room.js";
 
 const RESCAN_INTERVAL_MS = 5 * 60 * 1000;
@@ -44,6 +44,9 @@ class WatcherManager {
   // before awaiting and bails out if it changed, so a stop always wins over
   // work that was already in progress when it was called.
   private generation = 0;
+  // Unix seconds at which the last successful scan listed the rooms. Null
+  // until the first scan after start(), whose rooms skip existing history.
+  private lastScanAt: number | null = null;
 
   async start(): Promise<void> {
     if (this.state.running) return;
@@ -57,6 +60,7 @@ class WatcherManager {
       return;
     }
     this.state.running = true;
+    this.lastScanAt = null;
     const generation = this.generation;
     console.log("WatcherManager: starting");
     await this.rescan();
@@ -83,6 +87,32 @@ class WatcherManager {
   }
 
   /**
+   * Cursor for a room first seen after the boot scan: just before the oldest
+   * message sent at or after `sinceSec` (the previous scan), so messages that
+   * created the room are handled. Falls back to `lastMessageId` on error.
+   */
+  private async cursorSince(
+    token: string,
+    sinceSec: number,
+    lastMessageId: number,
+  ): Promise<number> {
+    try {
+      const recentMsgs = await getMessages(token, { limit: 100, lookIntoFuture: false });
+      let cursor = lastMessageId;
+      for (const m of recentMsgs) {
+        if (m.timestamp >= sinceSec && m.id - 1 < cursor) cursor = m.id - 1;
+      }
+      return Math.max(cursor, 0);
+    } catch (err) {
+      console.warn(
+        `WatcherManager: could not fetch recent messages for ${token}, starting after last message:`,
+        err instanceof Error ? err.message : String(err),
+      );
+      return lastMessageId;
+    }
+  }
+
+  /**
    * Reconcile the watcher set against the user's current room list. Starts
    * watchers for new rooms, stops watchers for rooms the user has left.
    * Idempotent; safe to call any time.
@@ -91,6 +121,7 @@ class WatcherManager {
     if (!this.state.running) return;
     const generation = this.generation;
     const superseded = (): boolean => generation !== this.generation || !this.state.running;
+    const scanStartedAt = Math.floor(Date.now() / 1000);
     let rooms;
     try {
       rooms = await listConversations();
@@ -102,6 +133,9 @@ class WatcherManager {
       return;
     }
     if (superseded()) return;
+    // Rooms new since the previous scan replay messages sent after it.
+    const since = this.lastScanAt;
+    this.lastScanAt = scanStartedAt;
 
     // Target set: every room whose type we watch, keyed by token.
     interface Desired {
@@ -134,13 +168,22 @@ class WatcherManager {
     // Start new rooms.
     for (const [token, meta] of desired) {
       if (!this.rooms.has(token)) {
+        // Boot scan: start after the last message so old history isn't
+        // replayed. Later scans: the room appeared since the previous scan,
+        // so its recent messages are new and must be handled.
+        let initialCursor = meta.lastMessageId;
+        if (since !== null) {
+          initialCursor = await this.cursorSince(token, since, meta.lastMessageId);
+          if (superseded()) return;
+          if (this.rooms.has(token)) continue;
+        }
         const typeLabel =
           meta.type === 1 ? "DM" : meta.type === 2 ? "group" : `type=${meta.type}`;
         console.log(
-          `WatcherManager: starting RoomWatcher for ${meta.displayName} (${typeLabel}, token=${token}) — initial cursor ${meta.lastMessageId}`,
+          `WatcherManager: starting RoomWatcher for ${meta.displayName} (${typeLabel}, token=${token}) — initial cursor ${initialCursor}`,
         );
         const w = new RoomWatcher(token, meta.displayName, meta.type, {
-          initialCursor: meta.lastMessageId,
+          initialCursor,
         });
         this.rooms.set(token, w);
         w.start();
