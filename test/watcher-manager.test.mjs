@@ -1,6 +1,6 @@
 // Regression tests for the initial cursor of rooms found by a later rescan.
 // Runs against the compiled output: `npm test` (builds first).
-import { test } from "node:test";
+import { test, mock } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -215,6 +215,16 @@ function setWatcher(patch) {
   saveConfig(cfg);
 }
 
+const isLongPolling = (token) =>
+  manager.status().watchedRooms.find((r) => r.token === token)?.longPolling;
+const accepted = (token, excerpt) =>
+  recent().some(
+    (e) =>
+      e.kind === "dm_accepted" &&
+      e.conversationToken === token &&
+      (excerpt === undefined || e.excerpt === excerpt),
+  );
+
 test("idle rooms hold no request open", async () => {
   setWatcher({ maxLongPolls: 2 });
   const tokens = ["idle1", "idle2", "idle3", "idle4", "idle5"];
@@ -289,4 +299,98 @@ test("with maxLongPolls 0 the room-list check alone answers messages", async () 
   }
   assert.equal(stats.longPolls, 0, "no long-poll at all");
   assert.ok(stats.catchUps >= 1);
+});
+
+test("a long-poll closes once its room has been quiet for hotWindowSec", async () => {
+  setWatcher({ maxLongPolls: 2, hotWindowSec: 600 });
+  const chats = { hot1: [dm("hot1", 700, "old")] };
+  let lastId = 700;
+  const stats = fakeTalk(() => [room("hot1", lastId)], chats);
+
+  await manager.start();
+  try {
+    chats.hot1.push(dm("hot1", 701, "still there?"));
+    lastId = 701;
+    await manager.tick();
+    await waitFor(() => accepted("hot1") && stats.open === 1, 5000);
+    await manager.tick();
+    assert.equal(isLongPolling("hot1"), true, "a room inside the hot window keeps its long-poll");
+
+    // Nothing happens in the room for longer than the hot window.
+    mock.timers.enable({ apis: ["Date"], now: Date.now() + 601_000 });
+    try {
+      await manager.tick();
+    } finally {
+      mock.timers.reset();
+    }
+    assert.equal(isLongPolling("hot1"), false, "a quiet room gives up its long-poll");
+    assert.equal(stats.open, 0, "the long-poll request is closed");
+  } finally {
+    await manager.stop();
+  }
+});
+
+test("lowering maxLongPolls keeps only the most recently active rooms long-polling", async () => {
+  setWatcher({ maxLongPolls: 2, hotWindowSec: 600 });
+  const chats = { cap1: [dm("cap1", 800, "old")], cap2: [dm("cap2", 800, "old")] };
+  const lastIds = { cap1: 800, cap2: 800 };
+  const stats = fakeTalk(() => ["cap1", "cap2"].map((t) => room(t, lastIds[t])), chats);
+
+  await manager.start();
+  try {
+    chats.cap1.push(dm("cap1", 801, "first room"));
+    lastIds.cap1 = 801;
+    await manager.tick();
+    await waitFor(() => accepted("cap1") && stats.open === 1, 5000);
+    await new Promise((r) => setTimeout(r, 20));
+    chats.cap2.push(dm("cap2", 801, "second room"));
+    lastIds.cap2 = 801;
+    await manager.tick();
+    await waitFor(() => accepted("cap2") && stats.open === 2, 5000);
+    assert.equal(isLongPolling("cap1"), true);
+    assert.equal(isLongPolling("cap2"), true);
+
+    setWatcher({ maxLongPolls: 1 });
+    await manager.tick();
+    assert.equal(isLongPolling("cap2"), true, "the most recently active room keeps its long-poll");
+    assert.equal(isLongPolling("cap1"), false, "the room beyond the budget gives it up");
+    assert.equal(stats.open, 1);
+  } finally {
+    await manager.stop();
+    setWatcher({ maxLongPolls: 2 });
+  }
+});
+
+test("a room that loses its long-poll slot is caught up at once", async () => {
+  setWatcher({ maxLongPolls: 1, hotWindowSec: 600 });
+  const chats = { evA: [dm("evA", 900, "old")], evB: [dm("evB", 900, "old")] };
+  const lastIds = { evA: 900, evB: 900 };
+  const stats = fakeTalk(() => ["evA", "evB"].map((t) => room(t, lastIds[t])), chats);
+
+  await manager.start();
+  try {
+    chats.evA.push(dm("evA", 901, "first in A"));
+    lastIds.evA = 901;
+    await manager.tick();
+    await waitFor(() => accepted("evA", "first in A") && stats.open === 1, 5000);
+    assert.equal(isLongPolling("evA"), true);
+
+    // A message lands in A while its long-poll request stays pending: A holds
+    // the slot but is behind its cursor.
+    chats.evA.push(dm("evA", 902, "second in A"));
+    lastIds.evA = 902;
+    await new Promise((r) => setTimeout(r, 20));
+    chats.evB.push(dm("evB", 901, "first in B"));
+    lastIds.evB = 901;
+    await manager.tick();
+
+    // No further tick: A's pending message must be read by the eviction itself.
+    await waitFor(() => accepted("evA", "second in A"), 3000);
+    await waitFor(() => accepted("evB", "first in B"), 3000);
+    assert.equal(isLongPolling("evB"), true, "the newly active room takes the slot");
+    assert.equal(isLongPolling("evA"), false, "the evicted room no longer long-polls");
+  } finally {
+    await manager.stop();
+    setWatcher({ maxLongPolls: 2 });
+  }
 });

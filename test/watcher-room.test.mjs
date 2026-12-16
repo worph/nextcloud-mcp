@@ -114,3 +114,51 @@ test("own message is skipped even when its actorId differs from the login name",
     `events: ${JSON.stringify(events)}`,
   );
 });
+
+test("a catch-up and a long-poll of one room never read at once", async () => {
+  const batch = [{ ...msg(301, "only once"), token: "lk" }];
+  const fetches = [];
+  let releaseFirst;
+  const firstGate = new Promise((r) => (releaseFirst = r));
+  let firstResolved = false;
+  const reply = (since) => {
+    const data = batch.filter((m) => m.id > since);
+    return new Response(JSON.stringify({ ocs: { data } }), {
+      status: 200,
+      headers: { "Content-Type": "application/json", "X-Chat-Last-Given": "301" },
+    });
+  };
+  globalThis.fetch = async (url, init = {}) => {
+    const since = Number(new URL(String(url)).searchParams.get("lastKnownMessageId"));
+    fetches.push({ since, afterFirst: firstResolved });
+    if (fetches.length === 1) {
+      await firstGate;
+      firstResolved = true;
+      return reply(since);
+    }
+    if (since < 301) return reply(since);
+    return new Promise((_, reject) => {
+      init.signal.addEventListener("abort", () => reject(new Error("aborted")));
+    });
+  };
+
+  const w = new RoomWatcher("lk", "Alice", 1, { initialCursor: 300 });
+  w.activate();
+  const caught = w.catchUp();
+  w.setLongPoll(true);
+  try {
+    await new Promise((r) => setTimeout(r, 50));
+    assert.equal(fetches.length, 1, "the long-poll waits for the catch-up to finish");
+    releaseFirst();
+    await caught;
+    await waitFor(() => fetches.length >= 2, 3000);
+  } finally {
+    await w.stop();
+  }
+
+  assert.equal(fetches[0].since, 300);
+  assert.equal(fetches[1].afterFirst, true, "second read starts after the first resolved");
+  assert.equal(fetches[1].since, 301, "second read uses the advanced cursor");
+  const handled = recent().filter((e) => e.kind === "dm_accepted" && e.conversationToken === "lk");
+  assert.equal(handled.length, 1, `handled: ${JSON.stringify(handled)}`);
+});
