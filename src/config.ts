@@ -65,7 +65,7 @@ export function loadConfig(): Config {
   if (!result.success) {
     throw new Error(
       "Invalid config:\n" +
-        result.error.errors.map((e) => `  - ${e.path.join(".")}: ${e.message}`).join("\n"),
+        result.error.issues.map((e) => `  - ${e.path.join(".")}: ${e.message}`).join("\n"),
     );
   }
   if (!result.data.server.upstreamAuthToken || !result.data.server.apiToken) {
@@ -85,7 +85,7 @@ export function saveConfig(config: Config): void {
   if (!result.success) {
     throw new Error(
       "Invalid config:\n" +
-        result.error.errors.map((e) => `  - ${e.path.join(".")}: ${e.message}`).join("\n"),
+        result.error.issues.map((e) => `  - ${e.path.join(".")}: ${e.message}`).join("\n"),
     );
   }
   fs.writeFileSync(CONFIG_PATH, JSON.stringify(result.data, null, 2), "utf-8");

@@ -35,7 +35,7 @@ const TargetSchema = z
     toolName: z.string().default(""),
     directUrl: z.string().default(""),
     directAuthToken: z.string().default(""),
-    paramTemplate: z.record(z.string()).default(DEFAULT_PARAM_TEMPLATE),
+    paramTemplate: z.record(z.string(), z.string()).default(DEFAULT_PARAM_TEMPLATE),
     llmToolNames: z.array(z.string()).default(DEFAULT_LLM_TOOL_NAMES),
   })
   .default({

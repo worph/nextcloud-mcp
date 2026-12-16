@@ -112,7 +112,7 @@ function createApiRouter(deps: ApiDependencies): Router {
       if (!validation.success) {
         res.status(400).json({
           error: "Invalid config",
-          details: validation.error.errors.map((e) => `${e.path.join(".")}: ${e.message}`),
+          details: validation.error.issues.map((e) => `${e.path.join(".")}: ${e.message}`),
         });
         return;
       }
@@ -272,7 +272,7 @@ function createApiRouter(deps: ApiDependencies): Router {
       if (!validation.success) {
         res.status(400).json({
           error: "Invalid target",
-          details: validation.error.errors.map((e) => `${e.path.join(".")}: ${e.message}`),
+          details: validation.error.issues.map((e) => `${e.path.join(".")}: ${e.message}`),
         });
         return;
       }
@@ -310,7 +310,7 @@ function createApiRouter(deps: ApiDependencies): Router {
       if (!validation.success) {
         res.status(400).json({
           error: "Invalid watcher config",
-          details: validation.error.errors.map((e) => `${e.path.join(".")}: ${e.message}`),
+          details: validation.error.issues.map((e) => `${e.path.join(".")}: ${e.message}`),
         });
         return;
       }
