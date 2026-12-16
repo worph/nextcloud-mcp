@@ -82,6 +82,8 @@ export class RoomWatcher {
   private lock: Promise<unknown> = Promise.resolve();
   // The pending catch-up, if any: at most one is queued per room.
   private catchUpRun: Promise<void> | null = null;
+  // Set when catchUp() is called during a pending run: read once more after it.
+  private catchUpAgain = false;
   private readonly initialCursor: number;
   private readonly selfId: string | undefined;
   // When a human posts from another client (same userId but not our own id),
@@ -170,17 +172,29 @@ export class RoomWatcher {
    * Read everything after the cursor once, without waiting for more. A no-op
    * while the room long-polls (that loop picks the messages up itself).
    * While a catch-up is pending, further calls share it instead of queueing
-   * another read; the next call after it settles reads whatever is left.
+   * another read, and ask it to read once more when it is done, so messages
+   * posted during the run are not left for the next rescan.
    * Errors are logged; the next room-list poll or rescan tries again.
    */
   catchUp(): Promise<void> {
     if (!this.active || this.longPollCtrl) return Promise.resolve();
-    if (this.catchUpRun) return this.catchUpRun;
-    const run = this.runCatchUp().finally(() => {
+    if (this.catchUpRun) {
+      this.catchUpAgain = true;
+      return this.catchUpRun;
+    }
+    const run = this.runCatchUps().finally(() => {
       if (this.catchUpRun === run) this.catchUpRun = null;
     });
     this.catchUpRun = run;
     return run;
+  }
+
+  private async runCatchUps(): Promise<void> {
+    do {
+      this.catchUpAgain = false;
+      await this.runCatchUp();
+    } while (this.catchUpAgain && this.active && !this.longPollCtrl);
+    this.catchUpAgain = false;
   }
 
   private async runCatchUp(): Promise<void> {
