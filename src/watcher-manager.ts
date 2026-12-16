@@ -202,9 +202,13 @@ class WatcherManager {
     if (max > 0) {
       const polling = [...this.rooms.values()].filter((x) => x.isLongPolling);
       if (polling.length >= max) {
-        // Hand the slot of the least recently active room to this one.
+        // Hand the slot of the least recently active room to this one. The
+        // evicted room may have had messages its long-poll had not read yet:
+        // catch it up now rather than at the next check.
         polling.sort((a, b) => a.lastActivity - b.lastActivity);
-        polling[0].setLongPoll(false);
+        const evicted = polling[0];
+        evicted.setLongPoll(false);
+        void evicted.catchUp();
       }
       w.setLongPoll(true);
       return;
