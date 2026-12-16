@@ -35,6 +35,8 @@ export interface WatcherStatus {
     roomType: number;
     lastKnownMessageId: number;
     lastPollAt?: number;
+    /** True while the room holds an open long-poll (recently active). */
+    longPolling: boolean;
   }[];
 }
 
@@ -304,6 +306,9 @@ function createApiRouter(deps: ApiDependencies): Router {
           incoming.suppressAfterHumanSendSec ?? current.watcher.suppressAfterHumanSendSec,
         contextMessages:
           incoming.contextMessages ?? current.watcher.contextMessages,
+        roomPollSec: incoming.roomPollSec ?? current.watcher.roomPollSec,
+        maxLongPolls: incoming.maxLongPolls ?? current.watcher.maxLongPolls,
+        hotWindowSec: incoming.hotWindowSec ?? current.watcher.hotWindowSec,
       };
       const next: Config = { ...current, watcher: merged };
       const validation = ConfigSchema.safeParse(next);

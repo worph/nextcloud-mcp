@@ -44,10 +44,9 @@ testing and folded back in:
    `src/notifications-client.ts` — are gone from the tree. `DmWatcher`
    was renamed to `RoomWatcher` to reflect the widened scope.
 
-   Scale concern on long-polling many rooms: a personal user in 5–20 active
-   conversations is well within Nextcloud's per-user connection headroom.
-   Large tenants (50+ rooms) would need adaptive polling (long-poll recent
-   rooms, periodic list-conversations for idle ones); not built today.
+   Scale concern on long-polling many rooms: superseded by ADR-004 — the
+   watcher now long-polls only the few most recently active rooms and checks
+   the room list for the rest.
 
 The original ADR below documents the initial design for historical context.
 The policy and rationale still stand; only the mention-detection mechanism
@@ -251,3 +250,53 @@ this on demand.
 If Beacon's discovery protocol evolves to use chunked UDP or a reliable
 transport (TCP control plane) for announces, sending full schemas again
 becomes feasible. Not worth it today.
+
+---
+
+## ADR-004 — Long-poll only recently active rooms
+
+**Status:** accepted · **Date:** 2026-12-16
+
+### Context
+
+ADR-001 gave every watched room its own long-poll. Each one holds a
+Nextcloud web request open for up to `longPollTimeoutSec`, and with Apache's
+prefork model (the official image) that is one PHP worker per room, all day.
+On a team server where the bot sat in 13 rooms, the watcher held 13 of 32
+workers permanently (~30,000 requests a day); when the team came online each
+morning the pool ran out and every page and Talk message queued.
+
+### Decision
+
+Adaptive polling:
+
+- Every `watcher.roomPollSec` (default 5 s) one request lists the rooms
+  modified since the last check (`GET /api/v4/room?modifiedSince=…&noStatusUpdate=1`).
+- A room whose last message is past the watcher's cursor is **active**. It
+  gets a long-poll if fewer than `watcher.maxLongPolls` (default 2) are open,
+  taking the slot of the least recently active room otherwise. With
+  `maxLongPolls: 0` it is read once with a non-blocking request instead.
+- A long-poll is closed once its room has been quiet for
+  `watcher.hotWindowSec` (default 10 min).
+- The full rescan (every 5 min, and whenever a check shows an unknown room)
+  also reads any room behind its cursor, which covers messages sent while
+  the wrapper was down and activity a failed check missed.
+
+Reads of one room are serialised, so a catch-up and a long-poll never
+overlap, and the at-most-once cursor rule of ADR-001 is unchanged.
+
+### Consequences
+
+- The bot holds at most `maxLongPolls` requests open, whatever the number
+  of rooms, plus one short request per `roomPollSec`.
+- The first message in a quiet room is answered within `roomPollSec`
+  instead of at once; follow-ups in that conversation are near-instant again
+  for `hotWindowSec`. For an LLM reply that takes seconds anyway, the extra
+  few seconds are not noticeable.
+- `noStatusUpdate=1` keeps the frequent background check from refreshing the
+  account's online status.
+
+### When to revisit
+
+If Talk's high-performance backend becomes something we can assume, its
+signaling WebSocket would push room activity and remove the polling.

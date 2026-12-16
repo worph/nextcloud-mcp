@@ -50,9 +50,9 @@ const TargetSchema = z
 
 /**
  * Polling-based "respond as me" auto-responder. When enabled, the wrapper
- * watches each one-to-one Talk conversation via long-poll and listens for
- * direct @Mael mentions through the notifications feed. See
- * docs/design-decisions.md ADR-001 for why we chose polling over webhooks.
+ * polls the room list for activity and long-polls only the few most recently
+ * active rooms. See docs/design-decisions.md ADR-001 for why we chose polling
+ * over webhooks, and ADR-004 for the adaptive scheme.
  */
 const WatcherSchema = z
   .object({
@@ -80,6 +80,22 @@ const WatcherSchema = z
      * to both DMs and group @mentions. 0 disables — fully stateless turns.
      */
     contextMessages: z.number().int().min(0).max(100).default(20),
+    /**
+     * How often the room list is polled for new activity. Rooms that are not
+     * long-polled are noticed (and caught up) within this interval.
+     */
+    roomPollSec: z.number().int().min(2).max(60).default(5),
+    /**
+     * At most this many rooms hold an open long-poll at once: the most
+     * recently active ones. Each open long-poll pins one Nextcloud web worker
+     * for up to `longPollTimeoutSec`. 0 = never long-poll, room-list only.
+     */
+    maxLongPolls: z.number().int().min(0).max(20).default(2),
+    /**
+     * A room keeps its long-poll for this long after its last message, then
+     * falls back to room-list polling.
+     */
+    hotWindowSec: z.number().int().min(30).max(86400).default(600),
   })
   .default({
     enabled: true,
@@ -87,6 +103,9 @@ const WatcherSchema = z
     longPollTimeoutSec: 30,
     suppressAfterHumanSendSec: 60,
     contextMessages: 20,
+    roomPollSec: 5,
+    maxLongPolls: 2,
+    hotWindowSec: 600,
   });
 
 export const ConfigSchema = z.object({

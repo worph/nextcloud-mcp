@@ -168,6 +168,9 @@ The app-password is **never** returned by `GET /api/config` — it's masked as `
 | `WATCHER_LONG_POLL_TIMEOUT_SEC` | Optional — pre-seeds `watcher.longPollTimeoutSec` | `30` |
 | `WATCHER_SUPPRESS_AFTER_HUMAN_SEND_SEC` | Optional — pre-seeds `watcher.suppressAfterHumanSendSec` | `60` |
 | `WATCHER_CONTEXT_MESSAGES` | Optional — pre-seeds `watcher.contextMessages` (prior messages sent as context) | `20` |
+| `WATCHER_ROOM_POLL_SEC` | Optional — pre-seeds `watcher.roomPollSec`: how often the room list is checked for activity | `5` |
+| `WATCHER_MAX_LONG_POLLS` | Optional — pre-seeds `watcher.maxLongPolls`: how many recently active rooms hold a long-poll at once (each pins one Nextcloud web worker); `0` = room-list checks only | `2` |
+| `WATCHER_HOT_WINDOW_SEC` | Optional — pre-seeds `watcher.hotWindowSec`: how long a room keeps its long-poll after its last message | `600` |
 | `POLL_STATE_DIR` | Directory for `poll-state.json` | directory of `CONFIG_PATH` |
 | `API_TOKEN` | Optional — pre-seeds `server.apiToken`, the bearer token required on `/mcp`, `/talk-mcp` and `/api` | generated |
 | `BEACON_ANNOUNCE_AUTH` | Set to `true` to include the API token in the Beacon UDP announcement so Beacon can call `/mcp` (anyone who probes UDP discovery then gets it) | off |

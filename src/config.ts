@@ -38,6 +38,9 @@ function defaultConfig(): Config {
         process.env.WATCHER_SUPPRESS_AFTER_HUMAN_SEND_SEC ?? 60,
       ),
       contextMessages: Number(process.env.WATCHER_CONTEXT_MESSAGES ?? 20),
+      roomPollSec: Number(process.env.WATCHER_ROOM_POLL_SEC ?? 5),
+      maxLongPolls: Number(process.env.WATCHER_MAX_LONG_POLLS ?? 2),
+      hotWindowSec: Number(process.env.WATCHER_HOT_WINDOW_SEC ?? 600),
     },
     server: {
       port: Number(process.env.PORT ?? 9650),

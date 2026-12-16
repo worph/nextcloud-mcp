@@ -1,6 +1,6 @@
 /**
- * Per-room long-poll watcher. Used for every type of conversation the bot
- * cares about — 1-on-1 DMs (type=1) and group / public chats (type=2, 3).
+ * Per-room watcher. Used for every type of conversation the bot cares about —
+ * 1-on-1 DMs (type=1) and group / public chats (type=2, 3).
  *
  * Dispatch rule by room type:
  *   - DM (type=1)   → any non-self `comment` message from another user.
@@ -8,11 +8,17 @@
  *                        placeholder in `messageParameters` with id==self
  *                        (direct @Mael, not @all / @here / @group).
  *
- * Holds a single outbound HTTP connection open for up to
- * `watcher.longPollTimeoutSec` seconds against Nextcloud Talk's chat endpoint
- * (`lookIntoFuture=1`). Works regardless of the user's presence/read state
- * — unlike notification-feed polling, which Nextcloud silently suppresses
- * for conversations the user is actively viewing.
+ * A watcher holds the room's cursor and has two ways to read new messages:
+ *   - `setLongPoll(true)`: hold one request open against Talk's chat endpoint
+ *     (`lookIntoFuture=1`, up to `watcher.longPollTimeoutSec`), for near-instant
+ *     replies. The manager grants this only to the few most recently active
+ *     rooms, because every open long-poll pins one Nextcloud web worker.
+ *   - `catchUp()`: one non-blocking read of everything after the cursor, used
+ *     when the manager's room-list poll shows the room has moved on.
+ * Both go through the same lock, so a room is never read twice at once.
+ * Either way works regardless of the user's presence/read state — unlike
+ * notification-feed polling, which Nextcloud silently suppresses for
+ * conversations the user is actively viewing.
  */
 
 import { record as recordActivity } from "./activity-log.js";
@@ -63,9 +69,17 @@ export class RoomWatcher {
   /** 1 = one-to-one, 2 = group, 3 = public, etc. */
   readonly roomType: number;
 
-  private readonly ctrl = new AbortController();
-  private running = false;
-  private loopPromise: Promise<void> | null = null;
+  // Aborted by stop(): ends a catch-up in flight.
+  private readonly stopCtrl = new AbortController();
+  private active = false;
+  private cursor = 0;
+  // Epoch ms of the room's last known activity; drives which rooms long-poll.
+  private lastActiveAt = 0;
+  // Set while a long-poll loop runs; aborting it ends that loop.
+  private longPollCtrl: AbortController | null = null;
+  private longPollLoop: Promise<void> | null = null;
+  // Serialises reads, so a catch-up and a long-poll never overlap.
+  private lock: Promise<unknown> = Promise.resolve();
   private readonly initialCursor: number;
   private readonly selfId: string | undefined;
   // When a human posts from another client (same userId but not our own id),
@@ -89,14 +103,15 @@ export class RoomWatcher {
     this.selfId = options.selfId;
   }
 
-  start(): void {
-    if (this.running) return;
-    this.running = true;
-    this.loopPromise = this.loop().catch((err) => {
-      console.warn(
-        `RoomWatcher[${this.token}] loop exited with error:`,
-        err instanceof Error ? err.message : String(err),
-      );
+  /** Load the room's cursor and start tracking it. Holds no request open. */
+  activate(): void {
+    if (this.active) return;
+    this.active = true;
+    this.cursor = this.loadCursor();
+    updateDm(this.token, {
+      lastKnownMessageId: this.cursor,
+      displayName: this.displayName,
+      lastPollAt: Date.now(),
     });
     recordActivity({
       kind: "poll_started",
@@ -106,16 +121,77 @@ export class RoomWatcher {
     });
   }
 
+  /** Activate and long-poll: a watcher that follows its room on its own. */
+  start(): void {
+    this.activate();
+    this.setLongPoll(true);
+  }
+
+  /** Id of the last message this watcher has read (or skipped past). */
+  get knownMessageId(): number {
+    return this.cursor;
+  }
+
+  /** Epoch ms of the room's last known activity (0 = none seen). */
+  get lastActivity(): number {
+    return this.lastActiveAt;
+  }
+
+  get isLongPolling(): boolean {
+    return this.longPollCtrl !== null;
+  }
+
+  /** Record activity in the room, keeping it eligible for a long-poll. */
+  markActive(at = Date.now()): void {
+    if (at > this.lastActiveAt) this.lastActiveAt = at;
+  }
+
+  /** Open or close this room's long-poll. Idempotent. */
+  setLongPoll(on: boolean): void {
+    if (!this.active) return;
+    if (on && !this.longPollCtrl) {
+      const ctrl = new AbortController();
+      this.longPollCtrl = ctrl;
+      this.longPollLoop = this.runLongPoll(ctrl).catch((err) => {
+        console.warn(
+          `RoomWatcher[${this.token}] loop exited with error:`,
+          err instanceof Error ? err.message : String(err),
+        );
+      });
+    } else if (!on && this.longPollCtrl) {
+      this.longPollCtrl.abort();
+      this.longPollCtrl = null;
+    }
+  }
+
+  /**
+   * Read everything after the cursor once, without waiting for more. A no-op
+   * while the room long-polls (that loop picks the messages up itself).
+   * Errors are logged; the next room-list poll or rescan tries again.
+   */
+  async catchUp(): Promise<void> {
+    if (!this.active || this.longPollCtrl) return;
+    try {
+      await this.read(0, this.stopCtrl.signal);
+    } catch (err) {
+      if (this.stopCtrl.signal.aborted) return;
+      console.warn(
+        `RoomWatcher[${this.token}] catch-up failed:`,
+        err instanceof Error ? err.message : String(err),
+      );
+    }
+  }
+
   async stop(): Promise<void> {
-    if (!this.running) return;
-    this.running = false;
-    this.ctrl.abort();
-    if (this.loopPromise) {
-      try {
-        await this.loopPromise;
-      } catch {
-        /* already logged */
-      }
+    if (!this.active) return;
+    this.active = false;
+    this.stopCtrl.abort();
+    this.setLongPollOff();
+    try {
+      await this.longPollLoop;
+      await this.lock;
+    } catch {
+      /* already logged */
     }
     recordActivity({
       kind: "poll_stopped",
@@ -123,6 +199,11 @@ export class RoomWatcher {
       conversationName: this.displayName,
       detail: this.isDirect() ? "dm" : "group",
     });
+  }
+
+  private setLongPollOff(): void {
+    this.longPollCtrl?.abort();
+    this.longPollCtrl = null;
   }
 
   private isDirect(): boolean {
@@ -136,46 +217,15 @@ export class RoomWatcher {
     return saved > 0 ? saved : this.initialCursor;
   }
 
-  private async loop(): Promise<void> {
-    let cursor = this.loadCursor();
-    updateDm(this.token, {
-      lastKnownMessageId: cursor,
-      displayName: this.displayName,
-      lastPollAt: Date.now(),
-    });
-
+  private async runLongPoll(ctrl: AbortController): Promise<void> {
     let failures = 0;
-    while (this.running) {
-      const cfg = loadConfig();
-      const timeoutSec = cfg.watcher.longPollTimeoutSec;
+    while (this.active && !ctrl.signal.aborted) {
+      const timeoutSec = loadConfig().watcher.longPollTimeoutSec;
       try {
-        const result = await longPollMessages(
-          this.token,
-          cursor,
-          timeoutSec,
-          this.ctrl.signal,
-        );
+        await this.read(timeoutSec, ctrl.signal);
         failures = 0;
-        if (!result.idle) {
-          // At-most-once per message: persist each message's id just before
-          // handling it, so a crash or throw mid-batch drops only the message
-          // in flight, not the unhandled rest of the batch.
-          for (const msg of result.messages) {
-            updateDm(this.token, {
-              lastKnownMessageId: msg.id,
-              lastPollAt: Date.now(),
-            });
-            cursor = msg.id;
-            await this.handleMessage(msg);
-          }
-        }
-        updateDm(this.token, {
-          lastKnownMessageId: result.nextCursor,
-          lastPollAt: Date.now(),
-        });
-        cursor = result.nextCursor;
       } catch (err) {
-        if (this.ctrl.signal.aborted) return;
+        if (ctrl.signal.aborted) return;
         const msg = err instanceof Error ? err.message : String(err);
         const backoff = Math.min(
           RoomWatcher.RETRY_BASE_MS * 2 ** failures,
@@ -188,9 +238,40 @@ export class RoomWatcher {
           `RoomWatcher[${this.token}] poll error (retry in ${delay} ms):`,
           msg,
         );
-        await this.sleep(delay);
+        await this.sleep(delay, ctrl.signal);
       }
     }
+  }
+
+  /** One read after the cursor, under the lock. */
+  private read(timeoutSec: number, signal: AbortSignal): Promise<void> {
+    const run = this.lock.then(() => this.readUnlocked(timeoutSec, signal));
+    this.lock = run.catch(() => undefined);
+    return run;
+  }
+
+  private async readUnlocked(timeoutSec: number, signal: AbortSignal): Promise<void> {
+    if (signal.aborted) return;
+    const result = await longPollMessages(this.token, this.cursor, timeoutSec, signal);
+    if (!result.idle) {
+      this.markActive();
+      // At-most-once per message: persist each message's id just before
+      // handling it, so a crash or throw mid-batch drops only the message
+      // in flight, not the unhandled rest of the batch.
+      for (const msg of result.messages) {
+        updateDm(this.token, {
+          lastKnownMessageId: msg.id,
+          lastPollAt: Date.now(),
+        });
+        this.cursor = msg.id;
+        await this.handleMessage(msg);
+      }
+    }
+    updateDm(this.token, {
+      lastKnownMessageId: result.nextCursor,
+      lastPollAt: Date.now(),
+    });
+    this.cursor = result.nextCursor;
   }
 
   private async handleMessage(msg: TalkMessage): Promise<void> {
@@ -271,18 +352,19 @@ export class RoomWatcher {
     });
   }
 
-  private sleep(ms: number): Promise<void> {
+
+  private sleep(ms: number, signal: AbortSignal): Promise<void> {
     return new Promise((resolve) => {
+      if (signal.aborted) return resolve();
       const t = setTimeout(() => {
-        this.ctrl.signal.removeEventListener("abort", onAbort);
+        signal.removeEventListener("abort", onAbort);
         resolve();
       }, ms);
       const onAbort = (): void => {
         clearTimeout(t);
-        this.ctrl.signal.removeEventListener("abort", onAbort);
         resolve();
       };
-      this.ctrl.signal.addEventListener("abort", onAbort, { once: true });
+      signal.addEventListener("abort", onAbort, { once: true });
     });
   }
 }

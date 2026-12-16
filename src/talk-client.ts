@@ -145,6 +145,25 @@ export async function listConversations(): Promise<TalkConversation[]> {
   );
 }
 
+/**
+ * Rooms with activity since `modifiedSince` (unix seconds) — the watcher's
+ * cheap periodic check. `noStatusUpdate=1` keeps this background polling from
+ * refreshing the account's online presence. A server that ignores
+ * `modifiedSince` returns every room, which the caller handles the same way.
+ */
+export async function listConversationsModifiedSince(
+  modifiedSince: number,
+): Promise<TalkConversation[]> {
+  const qs = new URLSearchParams({
+    modifiedSince: String(Math.max(0, Math.floor(modifiedSince))),
+    noStatusUpdate: "1",
+  });
+  return ocsRequest<TalkConversation[]>(
+    "GET",
+    `/ocs/v2.php/apps/spreed/api/v4/room?${qs}`,
+  );
+}
+
 export async function createOneToOne(
   targetUsername: string,
 ): Promise<TalkConversation> {

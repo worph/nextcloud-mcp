@@ -2,26 +2,42 @@
  * Owns the full set of Talk watchers. One `RoomWatcher` per conversation
  * the bot cares about (DMs + groups + public rooms).
  *
- * We long-poll every eligible room directly instead of relying on Nextcloud's
- * notifications feed, because the notifications API suppresses events for
- * conversations the user is actively viewing — which is the exact case where
- * an AI assistant *should* still respond. See `docs/design-decisions.md`
- * ADR-001 for the full rationale.
+ * We read each eligible room's chat directly instead of relying on
+ * Nextcloud's notifications feed, because the notifications API suppresses
+ * events for conversations the user is actively viewing — which is the exact
+ * case where an AI assistant *should* still respond. See
+ * `docs/design-decisions.md` ADR-001.
  *
- * Rescans conversation list every 5 minutes to pick up newly-created rooms
- * and drop rooms the user has left.
+ * Adaptive polling (ADR-004): every `watcher.roomPollSec` one cheap request
+ * lists the rooms modified since the last check. A room that moved on is
+ * caught up with one short read, and the few most recently active rooms
+ * (`watcher.maxLongPolls`) hold a long-poll for near-instant replies until
+ * they have been quiet for `watcher.hotWindowSec`. Idle rooms hold nothing
+ * open, so the bot pins at most `maxLongPolls` Nextcloud web workers instead
+ * of one per room.
+ *
+ * Rescans the full conversation list every 5 minutes (and whenever a tick
+ * sees a room it does not know) to pick up newly-created rooms and drop rooms
+ * the user has left.
  */
 
 import { record as recordActivity } from "./activity-log.js";
 import { loadConfig } from "./config.js";
 import { loadPollState } from "./poll-state.js";
-import { getCurrentUserId, getMessages, listConversations } from "./talk-client.js";
+import {
+  getCurrentUserId,
+  getMessages,
+  listConversations,
+  listConversationsModifiedSince,
+} from "./talk-client.js";
 import { RoomWatcher } from "./watcher-room.js";
 
 const RESCAN_INTERVAL_MS = 5 * 60 * 1000;
+/** Overlap between room-list checks, so activity on a boundary is not missed. */
+const TICK_SLACK_SEC = 2;
 
 /**
- * Nextcloud Talk room types we long-poll:
+ * Nextcloud Talk room types we watch:
  *   1 = one-to-one DM
  *   2 = group conversation
  *   3 = public conversation
@@ -40,17 +56,19 @@ interface Desired {
   lastMessageId: number;
 }
 
+function lastMessageIdOf(r: Conversation): number {
+  return (r as unknown as { lastMessage?: { id?: number } }).lastMessage?.id ?? 0;
+}
+
 /** Target set: every room whose type we watch, keyed by token. */
 function desiredRooms(rooms: Conversation[]): Map<string, Desired> {
   const desired = new Map<string, Desired>();
   for (const r of rooms) {
     if (!WATCHED_ROOM_TYPES.has(r.type)) continue;
-    const lastMessageId =
-      (r as unknown as { lastMessage?: { id?: number } }).lastMessage?.id ?? 0;
     desired.set(r.token, {
       displayName: r.displayName || r.name,
       type: r.type,
-      lastMessageId,
+      lastMessageId: lastMessageIdOf(r),
     });
   }
   return desired;
@@ -64,11 +82,15 @@ function roomTypeLabel(type: number): string {
 interface ManagerState {
   running: boolean;
   rescanTimer: NodeJS.Timeout | null;
+  tickTimer: NodeJS.Timeout | null;
 }
 
 class WatcherManager {
   private rooms = new Map<string, RoomWatcher>();
-  private state: ManagerState = { running: false, rescanTimer: null };
+  private state: ManagerState = { running: false, rescanTimer: null, tickTimer: null };
+  // Unix seconds at which the last successful room-list check started.
+  private lastTickAt: number | null = null;
+  private ticking = false;
   // Bumped by every stop(). An in-flight rescan()/start() captures the value
   // before awaiting and bails out if it changed, so a stop always wins over
   // work that was already in progress when it was called.
@@ -92,6 +114,7 @@ class WatcherManager {
     }
     this.state.running = true;
     this.lastScanAt = null;
+    this.lastTickAt = null;
     const generation = this.generation;
     console.log("WatcherManager: starting");
     // The login name may differ from the uid Talk reports (email login,
@@ -112,6 +135,97 @@ class WatcherManager {
       () => void this.rescan().catch((err) => console.warn("rescan failed:", err)),
       RESCAN_INTERVAL_MS,
     );
+    this.scheduleTick(generation);
+  }
+
+  /** Next room-list check, re-reading the interval so a config change applies. */
+  private scheduleTick(generation: number): void {
+    if (generation !== this.generation || !this.state.running) return;
+    const ms = loadConfig().watcher.roomPollSec * 1000;
+    this.state.tickTimer = setTimeout(() => {
+      void this.tick()
+        .catch((err) => console.warn("WatcherManager: tick failed:", err))
+        .finally(() => this.scheduleTick(generation));
+    }, ms);
+  }
+
+  /**
+   * One room-list check: catch up (or long-poll) every room with messages
+   * past its cursor, retire long-polls in rooms gone quiet, and rescan when
+   * a room shows up that no watcher covers yet.
+   */
+  async tick(): Promise<void> {
+    if (!this.state.running || this.ticking) return;
+    this.ticking = true;
+    const generation = this.generation;
+    try {
+      const startedAt = Math.floor(Date.now() / 1000);
+      const since = (this.lastTickAt ?? this.lastScanAt ?? startedAt) - TICK_SLACK_SEC;
+      let rooms: Conversation[];
+      try {
+        rooms = await listConversationsModifiedSince(since);
+      } catch (err) {
+        console.warn(
+          "WatcherManager: room-list check failed:",
+          err instanceof Error ? err.message : String(err),
+        );
+        return;
+      }
+      if (generation !== this.generation || !this.state.running) return;
+      this.lastTickAt = startedAt;
+
+      let unknownRoom = false;
+      for (const r of rooms) {
+        if (!WATCHED_ROOM_TYPES.has(r.type)) continue;
+        const w = this.rooms.get(r.token);
+        if (!w) {
+          unknownRoom = true;
+          continue;
+        }
+        if (lastMessageIdOf(r) > w.knownMessageId) this.onActivity(w);
+      }
+      this.retireLongPolls();
+      if (unknownRoom) await this.rescan();
+    } finally {
+      this.ticking = false;
+    }
+  }
+
+  /**
+   * The room has messages past the watcher's cursor: give it a long-poll if
+   * the budget allows (it reads them at once), else catch it up with one read.
+   */
+  private onActivity(w: RoomWatcher): void {
+    w.markActive();
+    if (w.isLongPolling) return;
+    const max = loadConfig().watcher.maxLongPolls;
+    if (max > 0) {
+      const polling = [...this.rooms.values()].filter((x) => x.isLongPolling);
+      if (polling.length >= max) {
+        // Hand the slot of the least recently active room to this one.
+        polling.sort((a, b) => a.lastActivity - b.lastActivity);
+        polling[0].setLongPoll(false);
+      }
+      w.setLongPoll(true);
+      return;
+    }
+    void w.catchUp();
+  }
+
+  /**
+   * Close the long-poll of rooms quiet for `hotWindowSec`, and of any beyond
+   * `maxLongPolls` (the least recently active first), e.g. after a lowered
+   * setting.
+   */
+  private retireLongPolls(): void {
+    const { hotWindowSec, maxLongPolls } = loadConfig().watcher;
+    const cutoff = Date.now() - hotWindowSec * 1000;
+    const polling = [...this.rooms.values()]
+      .filter((x) => x.isLongPolling)
+      .sort((a, b) => b.lastActivity - a.lastActivity);
+    polling.forEach((w, i) => {
+      if (i >= maxLongPolls || w.lastActivity < cutoff) w.setLongPoll(false);
+    });
   }
 
   async stop(): Promise<void> {
@@ -122,6 +236,10 @@ class WatcherManager {
     if (this.state.rescanTimer) {
       clearInterval(this.state.rescanTimer);
       this.state.rescanTimer = null;
+    }
+    if (this.state.tickTimer) {
+      clearTimeout(this.state.tickTimer);
+      this.state.tickTimer = null;
     }
     const stops: Promise<void>[] = [];
     for (const w of this.rooms.values()) stops.push(w.stop());
@@ -205,21 +323,34 @@ class WatcherManager {
           if (this.rooms.has(token)) continue;
         }
         console.log(
-          `WatcherManager: starting RoomWatcher for ${meta.displayName} (${roomTypeLabel(meta.type)}, token=${token}) — initial cursor ${initialCursor}`,
+          `WatcherManager: watching ${meta.displayName} (${roomTypeLabel(meta.type)}, token=${token}) — initial cursor ${initialCursor}`,
         );
         const w = new RoomWatcher(token, meta.displayName, meta.type, {
           initialCursor,
           selfId: this.selfId,
         });
         this.rooms.set(token, w);
-        w.start();
+        w.activate();
       }
     }
+
+    this.readBehind(desired);
 
     recordActivity({
       kind: "poll_started",
       detail: `rescan complete — watching ${this.rooms.size} room(s)`,
     });
+  }
+
+  /**
+   * Read every room past its cursor: messages sent while the wrapper was
+   * down, a room that just appeared, or activity a failed tick missed.
+   */
+  private readBehind(desired: Map<string, Desired>): void {
+    for (const [token, meta] of desired) {
+      const w = this.rooms.get(token);
+      if (w && meta.lastMessageId > w.knownMessageId) this.onActivity(w);
+    }
   }
 
   /** Snapshot for the Web UI and `/api/status`. */
@@ -231,6 +362,7 @@ class WatcherManager {
       roomType: number;
       lastKnownMessageId: number;
       lastPollAt?: number;
+      longPolling: boolean;
     }[];
   } {
     const state = loadPollState();
@@ -242,6 +374,7 @@ class WatcherManager {
         roomType: w.roomType,
         lastKnownMessageId: dm?.lastKnownMessageId ?? 0,
         lastPollAt: dm?.lastPollAt,
+        longPolling: w.isLongPolling,
       };
     });
     return {
