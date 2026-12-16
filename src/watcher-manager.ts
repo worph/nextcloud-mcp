@@ -32,6 +32,35 @@ const RESCAN_INTERVAL_MS = 5 * 60 * 1000;
  */
 const WATCHED_ROOM_TYPES = new Set([1, 2, 3]);
 
+type Conversation = Awaited<ReturnType<typeof listConversations>>[number];
+
+interface Desired {
+  displayName: string;
+  type: number;
+  lastMessageId: number;
+}
+
+/** Target set: every room whose type we watch, keyed by token. */
+function desiredRooms(rooms: Conversation[]): Map<string, Desired> {
+  const desired = new Map<string, Desired>();
+  for (const r of rooms) {
+    if (!WATCHED_ROOM_TYPES.has(r.type)) continue;
+    const lastMessageId =
+      (r as unknown as { lastMessage?: { id?: number } }).lastMessage?.id ?? 0;
+    desired.set(r.token, {
+      displayName: r.displayName || r.name,
+      type: r.type,
+      lastMessageId,
+    });
+  }
+  return desired;
+}
+
+/** Short label for a room type, for logs. */
+function roomTypeLabel(type: number): string {
+  return type === 1 ? "DM" : type === 2 ? "group" : `type=${type}`;
+}
+
 interface ManagerState {
   running: boolean;
   rescanTimer: NodeJS.Timeout | null;
@@ -151,23 +180,7 @@ class WatcherManager {
     const since = this.lastScanAt;
     this.lastScanAt = scanStartedAt;
 
-    // Target set: every room whose type we watch, keyed by token.
-    interface Desired {
-      displayName: string;
-      type: number;
-      lastMessageId: number;
-    }
-    const desired = new Map<string, Desired>();
-    for (const r of rooms) {
-      if (!WATCHED_ROOM_TYPES.has(r.type)) continue;
-      const lastMessageId =
-        (r as unknown as { lastMessage?: { id?: number } }).lastMessage?.id ?? 0;
-      desired.set(r.token, {
-        displayName: r.displayName || r.name,
-        type: r.type,
-        lastMessageId,
-      });
-    }
+    const desired = desiredRooms(rooms);
 
     // Drop gone rooms.
     for (const [token, watcher] of this.rooms) {
@@ -191,10 +204,8 @@ class WatcherManager {
           if (superseded()) return;
           if (this.rooms.has(token)) continue;
         }
-        const typeLabel =
-          meta.type === 1 ? "DM" : meta.type === 2 ? "group" : `type=${meta.type}`;
         console.log(
-          `WatcherManager: starting RoomWatcher for ${meta.displayName} (${typeLabel}, token=${token}) — initial cursor ${initialCursor}`,
+          `WatcherManager: starting RoomWatcher for ${meta.displayName} (${roomTypeLabel(meta.type)}, token=${token}) — initial cursor ${initialCursor}`,
         );
         const w = new RoomWatcher(token, meta.displayName, meta.type, {
           initialCursor,

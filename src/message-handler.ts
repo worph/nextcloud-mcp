@@ -19,6 +19,8 @@ import {
 
 const THINKING_PLACEHOLDER = "⏳ _Thinking…_";
 
+type TargetConfig = ReturnType<typeof loadConfig>["target"];
+
 function formatTimestamp(unixSec: number): string {
   const d = new Date(unixSec * 1000);
   const hh = String(d.getHours()).padStart(2, "0");
@@ -48,6 +50,23 @@ async function fetchHistory(
   });
   // getMessages returns newest-first; chronological is friendlier for the LLM.
   return filtered.slice(0, limit).reverse();
+}
+
+/**
+ * Best-effort history for the prompt: an empty list when context is disabled
+ * or fetching fails (the prompt then falls back to the single message).
+ */
+async function loadHistory(ctx: MessageContext, limit: number): Promise<TalkMessage[]> {
+  if (limit <= 0) return [];
+  try {
+    return await fetchHistory(ctx.conversationToken, Number(ctx.messageId), limit);
+  } catch (err) {
+    console.warn(
+      `Talk: failed to fetch conversation context for ${ctx.conversationToken}:`,
+      err instanceof Error ? err.message : String(err),
+    );
+    return [];
+  }
 }
 
 function composePrompt(
@@ -81,6 +100,97 @@ function composePrompt(
     "---",
     hintLine,
   ].join("\n");
+}
+
+/**
+ * Call the target LLM and turn its result (or failure) into the reply text.
+ * Records llm_call_ok / llm_call_error.
+ */
+async function askLlm(
+  target: TargetConfig,
+  llmCtx: MessageContext,
+  ctx: MessageContext,
+  prefix: string,
+): Promise<string> {
+  const t0 = Date.now();
+  try {
+    const result = await callTargetLlm(target, llmCtx);
+    const dt = Date.now() - t0;
+    console.log(
+      `Talk: LLM responded in ${dt}ms, isError=${result.isError}, len=${result.text.length}`,
+    );
+    const reply = result.isError
+      ? `${prefix}(LLM error) ${result.text || "no response"}`
+      : `${prefix}${result.text || "(empty response)"}`;
+    recordActivity({
+      kind: result.isError ? "llm_call_error" : "llm_call_ok",
+      conversationToken: ctx.conversationToken,
+      durationMs: dt,
+      excerpt: reply.slice(0, 160),
+    });
+    return reply;
+  } catch (err) {
+    const dt = Date.now() - t0;
+    const msg = err instanceof Error ? err.message : String(err);
+    console.warn(`Talk: LLM call failed after ${dt}ms: ${msg}`);
+    recordActivity({
+      kind: "llm_call_error",
+      conversationToken: ctx.conversationToken,
+      durationMs: dt,
+      detail: msg.slice(0, 240),
+    });
+    return `${prefix}(failed to reach LLM: ${msg})`;
+  }
+}
+
+/**
+ * Deliver the reply: prefer editing the placeholder; fall back to a fresh
+ * post if placeholder wasn't created or edit fails.
+ */
+async function deliverReply(
+  ctx: MessageContext,
+  placeholderId: number | null,
+  reply: string,
+): Promise<void> {
+  try {
+    if (placeholderId !== null) {
+      try {
+        await talkEdit(ctx.conversationToken, placeholderId, reply);
+        console.log(
+          `Talk: edited placeholder #${placeholderId} in ${ctx.conversationToken} (${reply.length} chars)`,
+        );
+        recordActivity({
+          kind: "reply_posted",
+          conversationToken: ctx.conversationToken,
+          conversationName: ctx.conversationName,
+          excerpt: reply.slice(0, 160),
+          detail: `edited placeholder #${placeholderId}`,
+        });
+        return;
+      } catch (editErr) {
+        console.warn(
+          "Talk: edit failed, falling back to new post:",
+          editErr instanceof Error ? editErr.message : String(editErr),
+        );
+      }
+    }
+    await talkSend(ctx.conversationToken, reply);
+    console.log(`Talk: reply posted to ${ctx.conversationToken} (${reply.length} chars)`);
+    recordActivity({
+      kind: "reply_posted",
+      conversationToken: ctx.conversationToken,
+      conversationName: ctx.conversationName,
+      excerpt: reply.slice(0, 160),
+    });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    console.warn("Talk: failed to post reply:", msg);
+    recordActivity({
+      kind: "reply_failed",
+      conversationToken: ctx.conversationToken,
+      detail: msg.slice(0, 240),
+    });
+  }
 }
 
 export type DispatchKind = "dm_accepted" | "mention_accepted";
@@ -124,24 +234,8 @@ export async function handle(input: DispatchInput): Promise<void> {
   );
 
   // Fetch prior messages BEFORE posting the placeholder, so it doesn't appear
-  // in our own history. Best-effort — if fetching fails, fall back to the
-  // single-message prompt.
-  const contextLimit = cfg.watcher.contextMessages ?? 0;
-  let history: TalkMessage[] = [];
-  if (contextLimit > 0) {
-    try {
-      history = await fetchHistory(
-        ctx.conversationToken,
-        Number(ctx.messageId),
-        contextLimit,
-      );
-    } catch (err) {
-      console.warn(
-        `Talk: failed to fetch conversation context for ${ctx.conversationToken}:`,
-        err instanceof Error ? err.message : String(err),
-      );
-    }
-  }
+  // in our own history.
+  const history = await loadHistory(ctx, cfg.watcher.contextMessages ?? 0);
 
   // Post a placeholder immediately so the user sees that the bot is working.
   let placeholderId: number | null = null;
@@ -168,76 +262,6 @@ export async function handle(input: DispatchInput): Promise<void> {
     message: composePrompt(ctx, history),
   };
 
-  const prefix = cfg.watcher.replyPrefix ?? "";
-  let reply = "";
-  const t0 = Date.now();
-  try {
-    const result = await callTargetLlm(target, llmCtx);
-    const dt = Date.now() - t0;
-    console.log(
-      `Talk: LLM responded in ${dt}ms, isError=${result.isError}, len=${result.text.length}`,
-    );
-    reply = result.isError
-      ? `${prefix}(LLM error) ${result.text || "no response"}`
-      : `${prefix}${result.text || "(empty response)"}`;
-    recordActivity({
-      kind: result.isError ? "llm_call_error" : "llm_call_ok",
-      conversationToken: ctx.conversationToken,
-      durationMs: dt,
-      excerpt: reply.slice(0, 160),
-    });
-  } catch (err) {
-    const dt = Date.now() - t0;
-    const msg = err instanceof Error ? err.message : String(err);
-    console.warn(`Talk: LLM call failed after ${dt}ms: ${msg}`);
-    reply = `${prefix}(failed to reach LLM: ${msg})`;
-    recordActivity({
-      kind: "llm_call_error",
-      conversationToken: ctx.conversationToken,
-      durationMs: dt,
-      detail: msg.slice(0, 240),
-    });
-  }
-
-  // Deliver the reply: prefer editing the placeholder; fall back to a fresh
-  // post if placeholder wasn't created or edit fails.
-  try {
-    if (placeholderId !== null) {
-      try {
-        await talkEdit(ctx.conversationToken, placeholderId, reply);
-        console.log(
-          `Talk: edited placeholder #${placeholderId} in ${ctx.conversationToken} (${reply.length} chars)`,
-        );
-        recordActivity({
-          kind: "reply_posted",
-          conversationToken: ctx.conversationToken,
-          conversationName: ctx.conversationName,
-          excerpt: reply.slice(0, 160),
-          detail: `edited placeholder #${placeholderId}`,
-        });
-        return;
-      } catch (editErr) {
-        console.warn(
-          "Talk: edit failed, falling back to new post:",
-          editErr instanceof Error ? editErr.message : String(editErr),
-        );
-      }
-    }
-    await talkSend(ctx.conversationToken, reply);
-    console.log(`Talk: reply posted to ${ctx.conversationToken} (${reply.length} chars)`);
-    recordActivity({
-      kind: "reply_posted",
-      conversationToken: ctx.conversationToken,
-      conversationName: ctx.conversationName,
-      excerpt: reply.slice(0, 160),
-    });
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    console.warn("Talk: failed to post reply:", msg);
-    recordActivity({
-      kind: "reply_failed",
-      conversationToken: ctx.conversationToken,
-      detail: msg.slice(0, 240),
-    });
-  }
+  const reply = await askLlm(target, llmCtx, ctx, cfg.watcher.replyPrefix ?? "");
+  await deliverReply(ctx, placeholderId, reply);
 }
