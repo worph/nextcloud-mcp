@@ -460,3 +460,58 @@ test("the first check after start finds activity when the server's clock is behi
     await manager.stop();
   }
 });
+
+test("a failed catch-up is retried by the next room-list check", async () => {
+  setWatcher({ maxLongPolls: 0 });
+  const token = "retry1";
+  const chats = { [token]: [dm(token, 1200, "old")] };
+  // The server's clock, which tests move forward to let the slack pass.
+  let offset = 0;
+  const serverTime = () => Math.floor(Date.now() / 1000) + offset;
+  const state = { lastId: 1200, lastActivity: serverTime() - 60 };
+  fakeTalk(() => [{ ...room(token, state.lastId), lastActivity: state.lastActivity }], chats);
+  const inner = globalThis.fetch;
+  let failNextCatchUp = false;
+  let failed = 0;
+  globalThis.fetch = async (url, init) => {
+    const u = new URL(String(url));
+    if (u.pathname.endsWith(`/chat/${token}`) && u.searchParams.get("timeout") === "0" && failNextCatchUp) {
+      failNextCatchUp = false;
+      failed++;
+      return new Response("bad gateway", { status: 502 });
+    }
+    const since = u.searchParams.get("modifiedSince");
+    if (!u.pathname.endsWith("/api/v4/room") || since === null) return inner(url, init);
+    const res = await inner(url, init);
+    const body = await res.json();
+    body.ocs.data = body.ocs.data.filter((r) => r.lastActivity >= Number(since));
+    return new Response(JSON.stringify(body), {
+      status: 200,
+      headers: {
+        "Content-Type": "application/json",
+        "X-Nextcloud-Talk-Modified-Before": String(serverTime()),
+      },
+    });
+  };
+
+  await manager.start();
+  try {
+    await manager.tick();
+    chats[token].push(dm(token, 1201, "after a 502"));
+    state.lastId = 1201;
+    state.lastActivity = serverTime();
+    offset += 10;
+    // This check sees the room, but its catch-up read fails once.
+    failNextCatchUp = true;
+    await manager.tick();
+    await waitFor(() => failed === 1, 3000);
+    await new Promise((r) => setTimeout(r, 50));
+    assert.equal(accepted(token, "after a 502"), false);
+    // The room has not changed since, so the next check does not list it.
+    await manager.tick();
+    await waitFor(() => accepted(token, "after a 502"), 1500);
+  } finally {
+    await manager.stop();
+    setWatcher({ maxLongPolls: 2 });
+  }
+});

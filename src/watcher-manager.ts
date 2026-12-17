@@ -100,6 +100,10 @@ class WatcherManager {
   private lastScanAt: number | null = null;
   // Canonical uid of the bot account (Talk's actorId), resolved at start().
   private selfId: string | undefined;
+  // Newest lastMessage.id seen per room. A room whose cursor is still behind
+  // it (a failed catch-up, or one cut short by the read limit) is read again
+  // at the next check, even when the room list no longer shows it.
+  private latestMessageId = new Map<string, number>();
 
   async start(): Promise<void> {
     if (this.state.running) return;
@@ -115,6 +119,7 @@ class WatcherManager {
     this.state.running = true;
     this.lastScanAt = null;
     this.lastTickAt = null;
+    this.latestMessageId.clear();
     const generation = this.generation;
     console.log("WatcherManager: starting");
     // The login name may differ from the uid Talk reports (email login,
@@ -189,12 +194,34 @@ class WatcherManager {
           unknownRoom = true;
           continue;
         }
+        this.noteLatest(r.token, lastMessageIdOf(r));
         if (lastMessageIdOf(r) > w.knownMessageId) this.onActivity(w);
       }
+      this.retryBehind(new Set(rooms.map((r) => r.token)));
       this.retireLongPolls();
       if (unknownRoom) await this.rescan();
     } finally {
       this.ticking = false;
+    }
+  }
+
+  private noteLatest(token: string, id: number): void {
+    if (id > (this.latestMessageId.get(token) ?? 0)) this.latestMessageId.set(token, id);
+  }
+
+  /**
+   * Catch up rooms the room list did not show this time but whose cursor is
+   * still behind their last known message: an earlier catch-up failed or
+   * stopped at the read limit. Long-polling rooms retry on their own.
+   */
+  private retryBehind(listed: Set<string>): void {
+    for (const [token, latest] of this.latestMessageId) {
+      const w = this.rooms.get(token);
+      if (!w || latest <= w.knownMessageId) {
+        this.latestMessageId.delete(token);
+        continue;
+      }
+      if (!listed.has(token) && !w.isLongPolling) void w.catchUp();
     }
   }
 
@@ -256,6 +283,7 @@ class WatcherManager {
     for (const w of this.rooms.values()) stops.push(w.stop());
     await Promise.all(stops);
     this.rooms.clear();
+    this.latestMessageId.clear();
   }
 
   /**
@@ -360,7 +388,9 @@ class WatcherManager {
   private readBehind(desired: Map<string, Desired>): void {
     for (const [token, meta] of desired) {
       const w = this.rooms.get(token);
-      if (w && meta.lastMessageId > w.knownMessageId) this.onActivity(w);
+      if (!w) continue;
+      this.noteLatest(token, meta.lastMessageId);
+      if (meta.lastMessageId > w.knownMessageId) this.onActivity(w);
     }
   }
 
