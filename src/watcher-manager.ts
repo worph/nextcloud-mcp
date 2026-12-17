@@ -162,8 +162,13 @@ class WatcherManager {
       const startedAt = Math.floor(Date.now() / 1000);
       const since = (this.lastTickAt ?? this.lastScanAt ?? startedAt) - TICK_SLACK_SEC;
       let rooms: Conversation[];
+      // Next check's base. Talk compares `modifiedSince` with room activity
+      // stamped by the server's clock, so prefer the server's own time.
+      let nextSince = startedAt;
       try {
-        rooms = await listConversationsModifiedSince(since);
+        const res = await listConversationsModifiedSince(since);
+        rooms = res.rooms;
+        if (res.modifiedBefore !== null) nextSince = res.modifiedBefore;
       } catch (err) {
         console.warn(
           "WatcherManager: room-list check failed:",
@@ -172,7 +177,7 @@ class WatcherManager {
         return;
       }
       if (generation !== this.generation || !this.state.running) return;
-      this.lastTickAt = startedAt;
+      this.lastTickAt = nextSince;
 
       let unknownRoom = false;
       for (const r of rooms) {

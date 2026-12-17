@@ -394,3 +394,42 @@ test("a room that loses its long-poll slot is caught up at once", async () => {
     setWatcher({ maxLongPolls: 2 });
   }
 });
+
+test("activity is found when the Nextcloud server's clock is behind the wrapper's", async () => {
+  setWatcher({ maxLongPolls: 2, hotWindowSec: 600 });
+  // Talk stamps lastActivity with its own clock, 10 s behind ours, filters the
+  // room list on it, and reports its own time as the next modifiedSince.
+  const serverNow = () => Math.floor(Date.now() / 1000) - 10;
+  const chats = { skew1: [dm("skew1", 1000, "old")] };
+  const state = { lastId: 1000, lastActivity: serverNow() - 60 };
+  fakeTalk(() => [{ ...room("skew1", state.lastId), lastActivity: state.lastActivity }], chats);
+  const inner = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    const u = new URL(String(url));
+    const since = u.searchParams.get("modifiedSince");
+    if (!u.pathname.endsWith("/api/v4/room") || since === null) return inner(url, init);
+    const res = await inner(url, init);
+    const body = await res.json();
+    body.ocs.data = body.ocs.data.filter((r) => r.lastActivity >= Number(since));
+    return new Response(JSON.stringify(body), {
+      status: 200,
+      headers: {
+        "Content-Type": "application/json",
+        "X-Nextcloud-Talk-Modified-Before": String(serverNow()),
+      },
+    });
+  };
+
+  await manager.start();
+  try {
+    await manager.tick();
+    // Someone writes in the idle room right after that check.
+    chats.skew1.push(dm("skew1", 1001, "clock skew question"));
+    state.lastId = 1001;
+    state.lastActivity = serverNow();
+    await manager.tick();
+    await waitFor(() => accepted("skew1", "clock skew question"), 3000);
+  } finally {
+    await manager.stop();
+  }
+});

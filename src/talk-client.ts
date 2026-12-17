@@ -90,6 +90,16 @@ async function ocsRequest<T>(
   body?: unknown,
   timeoutMs = 10_000,
 ): Promise<T> {
+  return (await ocsRequestWithHeaders<T>(method, path, body, timeoutMs)).data;
+}
+
+/** `ocsRequest` that also returns the response headers. */
+async function ocsRequestWithHeaders<T>(
+  method: string,
+  path: string,
+  body?: unknown,
+  timeoutMs = 10_000,
+): Promise<{ data: T; headers: Headers }> {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
@@ -121,7 +131,7 @@ async function ocsRequest<T>(
         `Talk ${method} ${path}: ${meta?.statuscode ?? res.status} ${meta?.message ?? "unknown"}`,
       );
     }
-    return envelope.ocs.data;
+    return { data: envelope.ocs.data, headers: res.headers };
   } finally {
     clearTimeout(timer);
   }
@@ -150,18 +160,27 @@ export async function listConversations(): Promise<TalkConversation[]> {
  * cheap periodic check. `noStatusUpdate=1` keeps this background polling from
  * refreshing the account's online presence. A server that ignores
  * `modifiedSince` returns every room, which the caller handles the same way.
+ *
+ * `modifiedBefore` is the server's `X-Nextcloud-Talk-Modified-Before` header:
+ * the server-clock time to pass as the next `modifiedSince` (null when the
+ * server does not send it).
  */
 export async function listConversationsModifiedSince(
   modifiedSince: number,
-): Promise<TalkConversation[]> {
+): Promise<{ rooms: TalkConversation[]; modifiedBefore: number | null }> {
   const qs = new URLSearchParams({
     modifiedSince: String(Math.max(0, Math.floor(modifiedSince))),
     noStatusUpdate: "1",
   });
-  return ocsRequest<TalkConversation[]>(
+  const { data, headers } = await ocsRequestWithHeaders<TalkConversation[]>(
     "GET",
     `/ocs/v2.php/apps/spreed/api/v4/room?${qs}`,
   );
+  const before = Number(headers.get("x-nextcloud-talk-modified-before"));
+  return {
+    rooms: data,
+    modifiedBefore: Number.isFinite(before) && before > 0 ? Math.floor(before) : null,
+  };
 }
 
 export async function createOneToOne(
