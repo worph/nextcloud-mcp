@@ -160,7 +160,9 @@ class WatcherManager {
     const generation = this.generation;
     try {
       const startedAt = Math.floor(Date.now() / 1000);
-      const since = (this.lastTickAt ?? this.lastScanAt ?? startedAt) - TICK_SLACK_SEC;
+      // Until a check has returned the server's own time, list every room:
+      // a base from our clock would hide activity when the server's lags.
+      const since = this.lastTickAt === null ? 0 : this.lastTickAt - TICK_SLACK_SEC;
       let rooms: Conversation[];
       // Next check's base. Talk compares `modifiedSince` with room activity
       // stamped by the server's clock, so prefer the server's own time.

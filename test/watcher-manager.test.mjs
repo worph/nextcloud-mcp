@@ -395,14 +395,16 @@ test("a room that loses its long-poll slot is caught up at once", async () => {
   }
 });
 
-test("activity is found when the Nextcloud server's clock is behind the wrapper's", async () => {
-  setWatcher({ maxLongPolls: 2, hotWindowSec: 600 });
-  // Talk stamps lastActivity with its own clock, 10 s behind ours, filters the
-  // room list on it, and reports its own time as the next modifiedSince.
-  const serverNow = () => Math.floor(Date.now() / 1000) - 10;
-  const chats = { skew1: [dm("skew1", 1000, "old")] };
-  const state = { lastId: 1000, lastActivity: serverNow() - 60 };
-  fakeTalk(() => [{ ...room("skew1", state.lastId), lastActivity: state.lastActivity }], chats);
+/**
+ * Fake Talk server whose clock is 10 s behind ours: it stamps lastActivity
+ * with its own clock, filters the room list on modifiedSince, and reports its
+ * own time as the next modifiedSince.
+ */
+const serverNow = () => Math.floor(Date.now() / 1000) - 10;
+function skewedTalk(token, firstId) {
+  const chats = { [token]: [dm(token, firstId, "old")] };
+  const state = { lastId: firstId, lastActivity: serverNow() - 60 };
+  fakeTalk(() => [{ ...room(token, state.lastId), lastActivity: state.lastActivity }], chats);
   const inner = globalThis.fetch;
   globalThis.fetch = async (url, init) => {
     const u = new URL(String(url));
@@ -419,16 +421,41 @@ test("activity is found when the Nextcloud server's clock is behind the wrapper'
       },
     });
   };
+  // Someone writes in the idle room.
+  const write = (id, message) => {
+    chats[token].push(dm(token, id, message));
+    state.lastId = id;
+    state.lastActivity = serverNow();
+  };
+  return write;
+}
+
+test("activity is found when the Nextcloud server's clock is behind the wrapper's", async () => {
+  setWatcher({ maxLongPolls: 2, hotWindowSec: 600 });
+  const write = skewedTalk("skew1", 1000);
 
   await manager.start();
   try {
     await manager.tick();
     // Someone writes in the idle room right after that check.
-    chats.skew1.push(dm("skew1", 1001, "clock skew question"));
-    state.lastId = 1001;
-    state.lastActivity = serverNow();
+    write(1001, "clock skew question");
     await manager.tick();
     await waitFor(() => accepted("skew1", "clock skew question"), 3000);
+  } finally {
+    await manager.stop();
+  }
+});
+
+test("the first check after start finds activity when the server's clock is behind", async () => {
+  setWatcher({ maxLongPolls: 2, hotWindowSec: 600 });
+  const write = skewedTalk("skew2", 1100);
+
+  await manager.start();
+  try {
+    // Someone writes in the idle room right after the boot scan.
+    write(1101, "right after start");
+    await manager.tick();
+    await waitFor(() => accepted("skew2", "right after start"), 3000);
   } finally {
     await manager.stop();
   }
