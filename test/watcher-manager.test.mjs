@@ -159,16 +159,23 @@ const { loadConfig, saveConfig } = await import("../dist/config.js");
 
 /**
  * Fake Talk server for the adaptive-polling tests. Tracks the long-polls held
- * open (timeout > 0 with nothing to return) so tests can assert on the peak.
+ * open (timeout > 0 with nothing to return) so tests can assert on the peak,
+ * and records every room-list URL.
  */
 function fakeTalk(rooms, chats) {
-  const stats = { open: 0, peakOpen: 0, longPolls: 0, catchUps: 0, roomLists: 0 };
+  const stats = { open: 0, peakOpen: 0, longPolls: 0, catchUps: 0, roomLists: 0, roomListUrls: [] };
   globalThis.fetch = async (url, init = {}) => {
     const u = new URL(String(url));
     if (u.pathname.endsWith("/cloud/user")) return ocs({ id: "bot" });
     if (u.pathname.endsWith("/api/v4/room")) {
       stats.roomLists++;
-      return ocs(rooms());
+      stats.roomListUrls.push(u);
+      // Like Talk, list only rooms active at or after modifiedSince (rooms
+      // without a lastActivity stamp are always listed).
+      const since = u.searchParams.get("modifiedSince");
+      const list = rooms();
+      if (since === null) return ocs(list);
+      return ocs(list.filter((r) => r.lastActivity === undefined || r.lastActivity >= Number(since)));
     }
     const m = u.pathname.match(/\/api\/v1\/chat\/([^/]+)$/);
     if (!m) throw new Error(`unexpected fetch ${url}`);
@@ -510,6 +517,69 @@ test("a failed catch-up is retried by the next room-list check", async () => {
     // The room has not changed since, so the next check does not list it.
     await manager.tick();
     await waitFor(() => accepted(token, "after a 502"), 1500);
+  } finally {
+    await manager.stop();
+    setWatcher({ maxLongPolls: 2 });
+  }
+});
+
+const nowSec = () => Math.floor(Date.now() / 1000);
+
+test("the room-list check asks, in unix seconds, for rooms active since the previous check, without a status update", async () => {
+  setWatcher({ maxLongPolls: 0 });
+  const token = "since1";
+  const chats = { [token]: [dm(token, 1300, "old")] };
+  const state = { lastId: 1300, lastActivity: nowSec() - 60 };
+  const stats = fakeTalk(() => [{ ...room(token, state.lastId), lastActivity: state.lastActivity }], chats);
+
+  await manager.start();
+  let firstTickFrom, secondTickFrom;
+  try {
+    firstTickFrom = nowSec();
+    await manager.tick();
+    // Someone writes in the room; only a correct modifiedSince window lists it.
+    chats[token].push(dm(token, 1301, "inside the window"));
+    state.lastId = 1301;
+    state.lastActivity = nowSec();
+    secondTickFrom = nowSec();
+    await manager.tick();
+    await waitFor(() => accepted(token, "inside the window"), 3000);
+  } finally {
+    await manager.stop();
+    setWatcher({ maxLongPolls: 2 });
+  }
+
+  const checks = stats.roomListUrls.filter((u) => u.searchParams.has("modifiedSince"));
+  assert.equal(checks.length, 2, `room-list checks: ${checks.map(String)}`);
+  for (const u of checks) assert.equal(u.searchParams.get("noStatusUpdate"), "1", String(u));
+  const since = Number(checks[1].searchParams.get("modifiedSince"));
+  // The previous check's start, in seconds, minus the 2 s overlap.
+  assert.ok(
+    since >= firstTickFrom - 2 && since <= secondTickFrom - 2,
+    `modifiedSince ${since} not in [${firstTickFrom - 2}, ${secondTickFrom - 2}]`,
+  );
+});
+
+test("a room the check lists but no watcher knows triggers a full rescan", async () => {
+  setWatcher({ maxLongPolls: 0 });
+  const chats = { known1: [dm("known1", 1400, "old")] };
+  let rooms = [room("known1", 1400)];
+  const stats = fakeTalk(() => rooms, chats);
+
+  await manager.start();
+  try {
+    await manager.tick();
+    // A room created after the boot scan, by its first message.
+    chats.fresh1 = [dm("fresh1", 1401, "new room, first message")];
+    rooms = [room("known1", 1400), room("fresh1", 1401)];
+    const listed = stats.roomListUrls.length;
+    await manager.tick();
+    const after = stats.roomListUrls.slice(listed);
+    assert.ok(
+      after.some((u) => !u.searchParams.has("modifiedSince")),
+      `no full listing after the check: ${after.map(String)}`,
+    );
+    await waitFor(() => accepted("fresh1", "new room, first message"), 3000);
   } finally {
     await manager.stop();
     setWatcher({ maxLongPolls: 2 });
