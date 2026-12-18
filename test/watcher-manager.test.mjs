@@ -153,7 +153,7 @@ test("self detection uses the canonical uid, not the login name", async () => {
   assert.ok(grp.some((e) => e.kind === "mention_accepted"), `grp events: ${JSON.stringify(grp)}`);
 });
 
-// --- Adaptive polling (ADR-002) ------------------------------------------
+// --- Adaptive polling (ADR-004) ------------------------------------------
 
 const { loadConfig, saveConfig } = await import("../dist/config.js");
 
