@@ -85,8 +85,7 @@ async function loadConfig() {
     // Target
     const t = currentConfig.target || {};
     $("#target-mode").textContent = t.mode || "—";
-    $("#target-beacon").textContent = t.beaconUrl || "—";
-    $("#target-tool").textContent = t.toolName || "(none — rescan to detect)";
+    renderTargetSummary(t);
     $("#direct-url").value = t.directUrl || "";
     $("#direct-tool").value = t.mode === "direct" ? t.toolName || "" : "";
     $("#direct-token").value = t.directAuthToken || "";
@@ -94,12 +93,7 @@ async function loadConfig() {
       ? "token saved — leave blank to keep"
       : "bearer token (optional)";
 
-    // Watcher
-    const w = currentConfig.watcher || {};
-    $("#watcher-enabled").checked = Boolean(w.enabled);
-    $("#watcher-prefix").value = w.replyPrefix ?? "🤖 ";
-    $("#watcher-context").value =
-      typeof w.contextMessages === "number" ? w.contextMessages : 20;
+    fillWatcherForm(currentConfig.watcher || {});
 
     // Self label on the auto-respond header
     const self = currentConfig.nextcloud?.username || "me";
@@ -108,6 +102,19 @@ async function loadConfig() {
   } catch (e) {
     toast("Failed to load config: " + e.message, true);
   }
+}
+
+// Beacon URL and tool name of the target summary; callers set the mode line.
+function renderTargetSummary(t) {
+  $("#target-beacon").textContent = t.beaconUrl || "—";
+  $("#target-tool").textContent = t.toolName || "(none — rescan to detect)";
+}
+
+function fillWatcherForm(w) {
+  $("#watcher-enabled").checked = Boolean(w.enabled);
+  $("#watcher-prefix").value = w.replyPrefix ?? "🤖 ";
+  $("#watcher-context").value =
+    typeof w.contextMessages === "number" ? w.contextMessages : 20;
 }
 
 async function refreshStatus() {
@@ -129,8 +136,7 @@ async function refreshStatus() {
     }
     if (s.target) {
       $("#target-mode").textContent = s.target.mode;
-      $("#target-beacon").textContent = s.target.beaconUrl || "—";
-      $("#target-tool").textContent = s.target.toolName || "(none — rescan to detect)";
+      renderTargetSummary(s.target);
     }
 
     // Watcher summary pill
