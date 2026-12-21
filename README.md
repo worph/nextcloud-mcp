@@ -26,11 +26,11 @@ Under the hood it wraps the upstream [`ghcr.io/cbcoutinho/nextcloud-mcp-server`]
                         └────────────────────────────────────────────────┘
 ```
 
-LLM clients (Claude Code, Claude Desktop, Cursor, …) connect to `http://<host>:9650/mcp` directly, or let Beacon aggregate it at `http://<host>:9300/mcp/`.
+LLM clients (Claude Code, Claude Desktop, Cursor, …) connect to `http://<host>:9650/mcp` directly, or let Beacon aggregate it at `http://<host>:9300/mcp/` (Beacon can only call the Nextcloud tools when the container runs with `BEACON_ANNOUNCE_AUTH=true` — see [Security](#security)).
 
 ## Features
 
-- **Full Nextcloud surface** via the upstream MCP tools (**118 total** as of upstream v1.27.0) across:
+- **Full Nextcloud surface** via the upstream MCP tools (**~118 total** in the pinned upstream image `0.73.0`) across:
   - Notes, Calendar & Todos, Contacts, Files (WebDAV), Deck (Kanban),
   - Cookbook, Tables, Sharing, News, Collectives.
 - **One-shot setup** — paste Nextcloud URL + username + app-password once, hit **Save**, server hot-reloads.
@@ -66,8 +66,9 @@ Quick checks in the Web UI's **Auto-respond** panel:
 1. **Nextcloud Connection** is green (`/api/status` shows
    `upstreamHealthy: true`).
 2. **LLM Target** shows a tool name (e.g. `claude-code__query_claude`).
-   If it doesn't, click **Rescan Beacon** — the first matching LLM MCP is
-   auto-saved.
+   If it doesn't, click **Rescan Beacon** — the LLM MCP is auto-saved
+   when exactly one is found; if several are found, pin one with
+   `POST /api/target`.
 3. Reply prefix defaults to `🤖 ` so AI replies stay visibly distinct.
 4. Uncheck **Enable** and hit **Save** if you want to turn auto-respond off.
 
@@ -89,7 +90,7 @@ Add to Claude Code:
 claude mcp add-json nextcloud-mcp '{"type":"url","url":"http://localhost:9650/mcp","headers":{"Authorization":"Bearer <server.apiToken>"}}'
 ```
 
-Or via Beacon (recommended — one entry, every MCP):
+Or via Beacon (recommended — one entry, every MCP). Beacon can only call the Nextcloud tools when this container runs with `BEACON_ANNOUNCE_AUTH=true`; see [Security](#security) for the trade-off:
 
 ```bash
 claude mcp add beacon --transport http http://localhost:9300/mcp/
@@ -108,7 +109,7 @@ Install it from the Yundera store, open the app tile, and finish setup in the UI
 
 ## MCP Tools Exposed
 
-The exact tool list comes from the upstream `cbcoutinho/nextcloud-mcp-server` image — this project forwards them unchanged. As of upstream `v1.27.0` it ships **118 tools** across these categories:
+The exact tool list comes from the upstream `cbcoutinho/nextcloud-mcp-server` image — this project forwards them unchanged. The pinned upstream image `0.73.0` (see `Dockerfile`) ships **~118 tools** across these categories:
 
 | Category | Prefix | Representative tools |
 |---|---|---|
