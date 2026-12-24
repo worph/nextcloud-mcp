@@ -47,10 +47,15 @@ COPY web/ ./web/
 
 # Wrapper state lives under /app/wrapper-data (persisted via volume).
 # Do NOT use /app/data in case the upstream ever ships something there.
-# /app/wrapper-data is chmod'd world-writable so the container works under any
-# runtime UID (Yundera PCS pins `user: 1000:1000`, local dev runs as root).
+# The image runs as the unprivileged `wrapper` user, UID/GID 1000 to match the
+# `user: 1000:1000` that Yundera PCS pins. /app/wrapper-data is also chmod'd
+# world-writable so the container works under any other runtime UID.
+# A bind mount hides this directory: the host one must be writable by the
+# runtime UID (see "Data directory ownership" in README.md).
 # upstream.env lives in /tmp so a non-root runtime can recreate it at startup.
-RUN mkdir -p /app/wrapper-data \
+RUN useradd --uid 1000 --user-group --create-home --shell /usr/sbin/nologin wrapper \
+ && mkdir -p /app/wrapper-data \
+ && chown wrapper:wrapper /app/wrapper-data \
  && chmod 777 /app/wrapper-data
 
 COPY supervisord.conf /etc/supervisord.conf
@@ -62,6 +67,9 @@ ENV PORT=9650 \
     UPSTREAM_ENV_PATH=/tmp/upstream.env
 
 EXPOSE 9650 9099/udp
+
+# The `wrapper` user created above.
+USER 1000:1000
 
 # Override the upstream image's entrypoint — supervisord is now PID 1.
 ENTRYPOINT []

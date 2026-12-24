@@ -50,9 +50,22 @@ LLM clients (Claude Code, Claude Desktop, Cursor, …) connect to `http://<host>
 
 ```bash
 docker network create mcp-net   # shared with Beacon + other MCPs (once)
+mkdir -p data && sudo chown 1000:1000 data   # the container runs as UID 1000 (once)
 docker compose up -d
 open http://localhost:9650
 ```
+
+#### Data directory ownership (upgrade note)
+
+The image runs as an unprivileged user (UID/GID `1000:1000`). Earlier images ran as root by default, so an existing `./data` bind mount may contain root-owned files that the container can no longer read or write. Before starting the new image, change their owner once:
+
+```bash
+docker compose down
+sudo chown -R 1000:1000 ./data
+docker compose up -d --build
+```
+
+Deployments that already set `user: 1000:1000` need no change. If you set another `user:`, give the directory to that UID instead.
 
 ### Auto-respond to your Talk messages
 
