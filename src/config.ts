@@ -1,6 +1,7 @@
 import crypto from "crypto";
 import * as fs from "fs";
 import * as path from "path";
+import { writeFileAtomicSync } from "./atomic-write.js";
 import { Config, ConfigSchema } from "./types.js";
 import { DEFAULT_DISCOVERY_PORT } from "./mcp-announce.js";
 import { DEFAULT_UPSTREAM_PORT } from "./upstream.js";
@@ -58,7 +59,7 @@ export function loadConfig(): Config {
     const dir = path.dirname(CONFIG_PATH);
     if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
     const cfg = defaultConfig();
-    fs.writeFileSync(CONFIG_PATH, JSON.stringify(cfg, null, 2), "utf-8");
+    writeFileAtomicSync(CONFIG_PATH, JSON.stringify(cfg, null, 2));
     return cfg;
   }
 
@@ -91,7 +92,7 @@ export function saveConfig(config: Config): void {
         result.error.issues.map((e) => `  - ${e.path.join(".")}: ${e.message}`).join("\n"),
     );
   }
-  fs.writeFileSync(CONFIG_PATH, JSON.stringify(result.data, null, 2), "utf-8");
+  writeFileAtomicSync(CONFIG_PATH, JSON.stringify(result.data, null, 2));
 }
 
 function maskSecret(secret: string): string {

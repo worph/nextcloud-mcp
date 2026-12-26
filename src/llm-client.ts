@@ -18,6 +18,9 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import type { TargetConfig } from "./types.js";
 
+/** Longest a reply may wait for the target to acknowledge the session's end. */
+const TERMINATE_TIMEOUT_MS = 2000;
+
 export interface MessageContext {
   message: string;
   actorId: string;
@@ -88,6 +91,27 @@ function resolveCall(target: TargetConfig, ctx: MessageContext): ResolvedCall {
   };
 }
 
+/**
+ * End the MCP session on the server: closing the transport only aborts local
+ * requests. Best effort; a DELETE still pending at the time limit is aborted
+ * when the caller closes the transport.
+ */
+async function terminateSession(transport: StreamableHTTPClientTransport): Promise<void> {
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    await Promise.race([
+      transport.terminateSession(),
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, TERMINATE_TIMEOUT_MS);
+      }),
+    ]);
+  } catch {
+    /* ignore */
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function callTargetLlm(
   target: TargetConfig,
   ctx: MessageContext,
@@ -128,6 +152,7 @@ export async function callTargetLlm(
       isError: Boolean((result as { isError?: boolean }).isError),
     };
   } finally {
+    await terminateSession(transport);
     try {
       await client.close();
     } catch {

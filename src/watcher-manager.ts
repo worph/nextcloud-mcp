@@ -95,6 +95,9 @@ class WatcherManager {
   // before awaiting and bails out if it changed, so a stop always wins over
   // work that was already in progress when it was called.
   private generation = 0;
+  // Set while stop() waits for its watchers to finish. start() waits for it,
+  // so the old and new watchers of a room never overlap.
+  private stopping: Promise<void> | null = null;
   // Unix seconds at which the last successful scan listed the rooms. Null
   // until the first scan after start(), whose rooms skip existing history.
   private lastScanAt: number | null = null;
@@ -106,7 +109,9 @@ class WatcherManager {
   private latestMessageId = new Map<string, number>();
 
   async start(): Promise<void> {
-    if (this.state.running) return;
+    const generation = this.generation;
+    while (this.stopping) await this.stopping;
+    if (generation !== this.generation || this.state.running) return;
     const cfg = loadConfig();
     if (!cfg.watcher.enabled) {
       console.log("WatcherManager: watcher.enabled=false, staying dormant");
@@ -120,7 +125,6 @@ class WatcherManager {
     this.lastScanAt = null;
     this.lastTickAt = null;
     this.latestMessageId.clear();
-    const generation = this.generation;
     console.log("WatcherManager: starting");
     // The login name may differ from the uid Talk reports (email login,
     // letter case, LDAP). Resolve it once; fall back to the login name.
@@ -266,10 +270,15 @@ class WatcherManager {
     });
   }
 
+  /** Stop every watcher; resolves once they are done, also for repeated calls. */
   async stop(): Promise<void> {
-    if (!this.state.running) return;
-    this.state.running = false;
+    // Bumped even when not running: cancels a start() waiting for `stopping`.
     this.generation++;
+    if (!this.state.running) {
+      await this.stopping;
+      return;
+    }
+    this.state.running = false;
     console.log("WatcherManager: stopping");
     if (this.state.rescanTimer) {
       clearInterval(this.state.rescanTimer);
@@ -279,11 +288,15 @@ class WatcherManager {
       clearTimeout(this.state.tickTimer);
       this.state.tickTimer = null;
     }
-    const stops: Promise<void>[] = [];
-    for (const w of this.rooms.values()) stops.push(w.stop());
-    await Promise.all(stops);
+    const stops = [...this.rooms.values()].map((w) => w.stop());
     this.rooms.clear();
     this.latestMessageId.clear();
+    this.stopping = Promise.all(stops)
+      .then(() => undefined)
+      .finally(() => {
+        this.stopping = null;
+      });
+    await this.stopping;
   }
 
   /**

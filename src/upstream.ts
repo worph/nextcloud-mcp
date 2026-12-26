@@ -11,6 +11,13 @@ export const DEFAULT_UPSTREAM_PORT = 8000;
 const ENV_PATH = process.env.UPSTREAM_ENV_PATH ?? "/app/upstream.env";
 const UPSTREAM_PORT = Number(process.env.UPSTREAM_PORT ?? DEFAULT_UPSTREAM_PORT);
 
+/**
+ * `supervisorctl restart` is a stop followed by a start, both issued by the
+ * client: killing it during the stop leaves the program STOPPED. Keep this well
+ * above stopwaitsecs (default 10 s) + startsecs (3 s) in supervisord.conf.
+ */
+const RESTART_TIMEOUT_MS = 30_000;
+
 /** Port the wrapped nextcloud-mcp-server listens on (UPSTREAM_PORT, default DEFAULT_UPSTREAM_PORT). */
 export function upstreamPort(): number {
   return UPSTREAM_PORT;
@@ -47,17 +54,21 @@ export async function writeEnv(env: UpstreamEnv): Promise<void> {
   await fs.writeFile(ENV_PATH, lines.join("\n") + "\n", { mode: 0o600 });
 }
 
+/** Restart the upstream. Throws when supervisorctl fails or times out. */
 export async function restart(): Promise<void> {
   try {
     await execFileP("supervisorctl", ["restart", "nextcloud-mcp-upstream"], {
-      timeout: 10_000,
+      timeout: RESTART_TIMEOUT_MS,
     });
   } catch (err) {
+    const e = err as Error & { code?: unknown; killed?: boolean; stdout?: string };
     // In local dev without supervisord, silently skip — the caller can restart manually.
-    const msg = err instanceof Error ? err.message : String(err);
-    if (!/ENOENT|not found/i.test(msg)) {
-      console.warn("supervisorctl restart failed:", msg);
-    }
+    if (e.code === "ENOENT") return;
+    // supervisorctl reports its errors on stdout, which e.message leaves out.
+    const detail = e.killed
+      ? `timed out after ${RESTART_TIMEOUT_MS / 1000} s`
+      : e.stdout?.trim() || e.message;
+    throw new Error(`supervisorctl restart failed: ${detail}`, { cause: err });
   }
 }
 

@@ -72,6 +72,31 @@ export function isOwnMessageId(id: number): boolean {
   return ownMessageIds.has(id);
 }
 
+/**
+ * Sends in flight per room. A message is visible in the room before its POST
+ * response tells us the id, so a long-poll can deliver it while
+ * `isOwnMessageId` is still false.
+ */
+const pendingSends = new Map<string, Set<Promise<unknown>>>();
+function trackPendingSend(token: string, send: Promise<unknown>): void {
+  const sends = pendingSends.get(token) ?? new Set<Promise<unknown>>();
+  pendingSends.set(token, sends);
+  sends.add(send);
+  const done = (): void => {
+    sends.delete(send);
+    if (sends.size === 0) pendingSends.delete(token);
+  };
+  send.then(done, done);
+}
+
+/**
+ * Resolves once every send now in flight for the room has settled, after which
+ * `isOwnMessageId` is reliable for them. Bounded by the request timeout.
+ */
+export async function pendingSendsSettled(token: string): Promise<void> {
+  await Promise.allSettled(pendingSends.get(token) ?? []);
+}
+
 function authHeader(): { Authorization: string } {
   const cfg = loadConfig();
   const token = Buffer.from(
@@ -93,12 +118,16 @@ async function ocsRequest<T>(
   return (await ocsRequestWithHeaders<T>(method, path, body, timeoutMs)).data;
 }
 
-/** `ocsRequest` that also returns the response headers. */
+/**
+ * `ocsRequest` that also returns the response headers. When `notModified` is
+ * given, a 304 (which has no body) yields it instead of an error.
+ */
 async function ocsRequestWithHeaders<T>(
   method: string,
   path: string,
   body?: unknown,
   timeoutMs = 10_000,
+  notModified?: T,
 ): Promise<{ data: T; headers: Headers }> {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
@@ -118,6 +147,9 @@ async function ocsRequestWithHeaders<T>(
     if (body !== undefined) init.body = JSON.stringify(body);
 
     const res = await fetch(url, init);
+    if (res.status === 304 && notModified !== undefined) {
+      return { data: notModified, headers: res.headers };
+    }
     const text = await res.text();
     let envelope: OcsEnvelope<T> | null = null;
     try {
@@ -391,13 +423,16 @@ export async function sendMessage(
 ): Promise<TalkMessage> {
   const body: Record<string, unknown> = { message };
   if (typeof replyTo === "number") body.replyTo = replyTo;
-  const msg = await ocsRequest<TalkMessage>(
+  const send = ocsRequest<TalkMessage>(
     "POST",
     `/ocs/v2.php/apps/spreed/api/v1/chat/${encodeURIComponent(token)}`,
     body,
-  );
-  trackOwnId(msg.id);
-  return msg;
+  ).then((msg) => {
+    trackOwnId(msg.id);
+    return msg;
+  });
+  trackPendingSend(token, send);
+  return send;
 }
 
 /**
@@ -424,6 +459,15 @@ export async function editMessage(
   return msg;
 }
 
+/** How long Talk holds a `lookIntoFuture` read open (its own default). */
+const LOOK_INTO_FUTURE_SEC = 30;
+/** Client abort for that read: later than the server's answer. */
+const LOOK_INTO_FUTURE_ABORT_MS = (LOOK_INTO_FUTURE_SEC + 10) * 1000;
+
+/**
+ * Read chat messages. With `lookIntoFuture` the server waits for new ones, and
+ * the result is empty when none arrived in time (Talk answers 304).
+ */
 export async function getMessages(
   token: string,
   opts: { limit?: number; lookIntoFuture?: boolean; lastKnownMessageId?: number } = {},
@@ -434,10 +478,17 @@ export async function getMessages(
   if (opts.lastKnownMessageId !== undefined) {
     qs.set("lastKnownMessageId", String(opts.lastKnownMessageId));
   }
-  return ocsRequest<TalkMessage[]>(
+  if (opts.lookIntoFuture) qs.set("timeout", String(LOOK_INTO_FUTURE_SEC));
+  const path = `/ocs/v2.php/apps/spreed/api/v1/chat/${encodeURIComponent(token)}?${qs}`;
+  if (!opts.lookIntoFuture) return ocsRequest<TalkMessage[]>("GET", path);
+  const { data } = await ocsRequestWithHeaders<TalkMessage[]>(
     "GET",
-    `/ocs/v2.php/apps/spreed/api/v1/chat/${encodeURIComponent(token)}?${qs}`,
+    path,
+    undefined,
+    LOOK_INTO_FUTURE_ABORT_MS,
+    [],
   );
+  return data;
 }
 
 export interface LongPollResult {

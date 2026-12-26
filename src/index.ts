@@ -12,6 +12,21 @@ import type { Config } from "./types.js";
 
 let cachedTools: unknown[] = [];
 
+/** True when the target still needs auto-detection; logs why when it does not. */
+function needsAutoTarget(cfg: Config): boolean {
+  if (cfg.target.mode !== "auto") {
+    console.log(`target mode=${cfg.target.mode} — skipping auto-detection.`);
+    return false;
+  }
+  if (cfg.target.toolName) {
+    console.log(
+      `target already configured (toolName=${cfg.target.toolName}, beaconUrl=${cfg.target.beaconUrl}) — skipping auto-detection.`,
+    );
+    return false;
+  }
+  return true;
+}
+
 async function maybeAutoConfigureTarget(
   getConfig: () => Config,
   onConfigUpdated: (cfg: Config) => Promise<void>,
@@ -19,20 +34,13 @@ async function maybeAutoConfigureTarget(
   // Give sibling MCPs on the network a moment to start announcing.
   await new Promise((r) => setTimeout(r, 3000));
 
-  const cfg = getConfig();
-  if (cfg.target.mode !== "auto") {
-    console.log(`target mode=${cfg.target.mode} — skipping auto-detection.`);
-    return;
-  }
-  if (cfg.target.toolName) {
-    console.log(
-      `target already configured (toolName=${cfg.target.toolName}, beaconUrl=${cfg.target.beaconUrl}) — skipping auto-detection.`,
-    );
-    return;
-  }
+  if (!needsAutoTarget(getConfig())) return;
 
   try {
     const servers = await discoverServers({ timeoutMs: 2000 });
+    // Read the config again: it may have been saved during the scan.
+    const cfg = getConfig();
+    if (!needsAutoTarget(cfg)) return;
     const detection = detectLlmServer(servers, cfg.target.llmToolNames);
     console.log(
       `Beacon scan found ${servers.length} server(s), ${detection.candidates.length} LLM candidate(s) (reason=${detection.reason}).`,
@@ -118,6 +126,23 @@ async function main(): Promise<void> {
   let config: Config = loadConfig();
   saveConfig(config);
 
+  // Set when the last restart failed, so the next save tries again even if
+  // the credentials did not change.
+  let upstreamRestartFailed = false;
+
+  /** Restart the upstream; returns the failure, if any, after logging it. */
+  const restartUpstream = async (): Promise<Error | null> => {
+    try {
+      await upstream.restart();
+      upstreamRestartFailed = false;
+      return null;
+    } catch (err) {
+      upstreamRestartFailed = true;
+      console.warn((err as Error).message);
+      return err as Error;
+    }
+  };
+
   if (config.nextcloud.url && config.nextcloud.username && config.nextcloud.appPassword) {
     await upstream.writeEnv({
       url: config.nextcloud.url,
@@ -125,7 +150,8 @@ async function main(): Promise<void> {
       appPassword: config.nextcloud.appPassword,
       authToken: config.server.upstreamAuthToken,
     });
-    await upstream.restart();
+    // Not fatal: the Web UI and the Talk tools work without the upstream.
+    await restartUpstream();
     refreshToolCache();
   } else {
     console.log("Nextcloud credentials not set yet — open the Web UI to configure.");
@@ -163,20 +189,28 @@ async function main(): Promise<void> {
       return;
     }
 
-    if (upstreamInputsChanged(prev, next)) {
+    let restartError: Error | null = null;
+    if (upstreamInputsChanged(prev, next) || upstreamRestartFailed) {
       await upstream.writeEnv({
         url: config.nextcloud.url,
         username: config.nextcloud.username,
         appPassword: config.nextcloud.appPassword,
         authToken: config.server.upstreamAuthToken,
       });
-      await upstream.restart();
+      restartError = await restartUpstream();
       refreshToolCache();
     }
 
     if (watcherInputsChanged(prev, next)) {
       await watcherManager.stop();
       if (config.watcher.enabled) await watcherManager.start();
+    }
+
+    // Reported last: the watchers do not depend on the upstream.
+    if (restartError) {
+      throw new Error(`Config saved, but the upstream did not restart: ${restartError.message}`, {
+        cause: restartError,
+      });
     }
   };
 

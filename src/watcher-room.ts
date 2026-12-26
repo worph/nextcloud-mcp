@@ -28,6 +28,7 @@ import { loadPollState, updateDm } from "./poll-state.js";
 import {
   isOwnMessageId,
   longPollMessages,
+  pendingSendsSettled,
   type TalkMessage,
 } from "./talk-client.js";
 
@@ -286,6 +287,10 @@ export class RoomWatcher {
       // handling it, so a crash or throw mid-batch drops only the message
       // in flight, not the unhandled rest of the batch.
       for (const msg of result.messages) {
+        // Stopped mid-batch: leave the rest unread, for the next start. Checks
+        // `active`, not `signal`: a room that only lost its long-poll slot
+        // still finishes the batch it has read.
+        if (!this.active) return;
         updateDm(this.token, {
           lastKnownMessageId: msg.id,
           lastPollAt: Date.now(),
@@ -308,6 +313,11 @@ export class RoomWatcher {
     // Skip system messages (edits, deletes, joins). Only regular chat.
     if (msg.messageType !== "comment") return;
 
+    // A self message we don't know may be one of ours whose POST response has
+    // not arrived yet: wait for its id before deciding who wrote it.
+    const fromSelf = msg.actorType === "users" && msg.actorId === selfId;
+    if (fromSelf && !isOwnMessageId(msg.id)) await pendingSendsSettled(this.token);
+
     // We posted it (id is in our ownMessageIds set): skip silently, whatever
     // the actorId says, so a self-id mismatch can never make us answer
     // our own replies.
@@ -324,7 +334,7 @@ export class RoomWatcher {
 
     // Self-actor but not our id: the user from another client. Skip AND
     // open a suppression window so we don't butt in while they're typing.
-    if (msg.actorType === "users" && msg.actorId === selfId) {
+    if (fromSelf) {
       this.suppressUntil =
         Date.now() + cfg.watcher.suppressAfterHumanSendSec * 1000;
       recordActivity({

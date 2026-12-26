@@ -18,6 +18,7 @@
 
 import * as fs from "fs";
 import * as path from "path";
+import { writeFileAtomicSync } from "./atomic-write.js";
 
 export interface DmState {
   lastKnownMessageId: number;
@@ -78,7 +79,7 @@ function writeNow(): void {
   if (!cache) return;
   cache.updatedAt = Date.now();
   try {
-    fs.writeFileSync(statePath(), JSON.stringify(cache, null, 2), { encoding: "utf-8" });
+    writeFileAtomicSync(statePath(), JSON.stringify(cache, null, 2));
   } catch (err) {
     console.warn("Failed to write poll-state.json:", (err as Error).message);
   }

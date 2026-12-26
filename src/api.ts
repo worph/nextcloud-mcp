@@ -192,8 +192,9 @@ function createApiRouter(deps: ApiDependencies): Router {
 
   router.post("/beacon/scan", async (req: Request, res: Response) => {
     try {
-      const cfg = loadConfig();
       const servers = await discoverServers({ timeoutMs: 2000 });
+      // Loaded after the scan, so a config saved meanwhile is not reverted.
+      const cfg = loadConfig();
       const detection = detectLlmServer(servers, cfg.target.llmToolNames);
 
       let saved = false;
