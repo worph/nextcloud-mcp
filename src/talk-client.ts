@@ -200,16 +200,12 @@ export async function createOneToOne(
  * - `source` selects the invite backend: "users" (default), "groups", "circles",
  *   or "emails". When set to "users" you may omit `invite` to create an empty
  *   room and add participants later with `addParticipant`.
- * - `objectType` / `objectId` let you scope a room to a resource (Deck card,
- *   file, etc.). Leave undefined for a plain chat room.
  */
 export async function createConversation(opts: {
   roomType: 2 | 3;
   roomName: string;
   invite?: string;
   source?: "users" | "groups" | "circles" | "emails";
-  objectType?: string;
-  objectId?: string;
 }): Promise<TalkConversation> {
   const body: Record<string, unknown> = {
     roomType: opts.roomType,
@@ -217,8 +213,6 @@ export async function createConversation(opts: {
   };
   if (opts.invite) body.invite = opts.invite;
   if (opts.source) body.source = opts.source;
-  if (opts.objectType) body.objectType = opts.objectType;
-  if (opts.objectId) body.objectId = opts.objectId;
   return ocsRequest<TalkConversation>(
     "POST",
     "/ocs/v2.php/apps/spreed/api/v4/room",

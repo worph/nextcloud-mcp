@@ -36,7 +36,7 @@ function resolveTemplateValue(value: string, ctx: MessageContext): string {
   });
 }
 
-export function resolveTemplate(
+function resolveTemplate(
   tpl: Record<string, string>,
   ctx: MessageContext,
 ): Record<string, string> {
@@ -48,7 +48,6 @@ export function resolveTemplate(
 export interface CallLlmResult {
   text: string;
   isError: boolean;
-  raw: unknown;
 }
 
 interface ResolvedCall {
@@ -127,7 +126,6 @@ export async function callTargetLlm(
     return {
       text,
       isError: Boolean((result as { isError?: boolean }).isError),
-      raw: result,
     };
   } finally {
     try {

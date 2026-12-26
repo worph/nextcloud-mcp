@@ -7,7 +7,7 @@ import { DEFAULT_UPSTREAM_PORT } from "./upstream.js";
 
 const CONFIG_PATH = process.env.CONFIG_PATH || path.join(process.cwd(), "data/config.json");
 
-export function generateAuthToken(): string {
+function generateAuthToken(): string {
   return crypto.randomBytes(32).toString("hex");
 }
 
@@ -94,7 +94,7 @@ export function saveConfig(config: Config): void {
   fs.writeFileSync(CONFIG_PATH, JSON.stringify(result.data, null, 2), "utf-8");
 }
 
-export function maskSecret(secret: string): string {
+function maskSecret(secret: string): string {
   if (!secret) return "";
   if (secret.length < 10) return "***";
   return `${secret.substring(0, 4)}${"*".repeat(12)}${secret.substring(secret.length - 4)}`;

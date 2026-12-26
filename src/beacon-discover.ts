@@ -21,10 +21,9 @@ export interface DiscoveredServer {
 }
 
 export async function discoverServers(
-  opts: { timeoutMs?: number; probePort?: number } = {},
+  opts: { timeoutMs?: number } = {},
 ): Promise<DiscoveredServer[]> {
   const timeoutMs = opts.timeoutMs ?? 2000;
-  const probePort = opts.probePort ?? DEFAULT_DISCOVERY_PORT;
 
   return new Promise((resolve) => {
     const socket = dgram.createSocket({ type: "udp4", reuseAddr: true });
@@ -92,12 +91,12 @@ export async function discoverServers(
       // Send to multicast group AND broadcast — covers networks where one
       // delivery path is blocked.
       try {
-        socket.send(probe, probePort, BEACON_MULTICAST_GROUP);
+        socket.send(probe, DEFAULT_DISCOVERY_PORT, BEACON_MULTICAST_GROUP);
       } catch {
         /* ignore */
       }
       try {
-        socket.send(probe, probePort, "255.255.255.255");
+        socket.send(probe, DEFAULT_DISCOVERY_PORT, "255.255.255.255");
       } catch {
         /* ignore */
       }

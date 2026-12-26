@@ -155,5 +155,4 @@ export interface StatusResponse {
     toolName: string;
     configured: boolean;
   };
-  lastError?: string;
 }

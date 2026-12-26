@@ -109,7 +109,7 @@ function contentType(res: IncomingMessage): string {
  * Drop upstream tools shadowed by a Talk tool, and append the Talk tools to
  * the last page (the one without nextCursor) so pagination stays coherent.
  */
-export function mergeTools(result: ToolsListResult): ToolsListResult {
+function mergeTools(result: ToolsListResult): ToolsListResult {
   if (!Array.isArray(result.tools)) return result;
   const tools = result.tools.filter((t) => !TALK_TOOL_NAMES.has(String(t.name)));
   if (!result.nextCursor) tools.push(...getTalkTools());
@@ -123,7 +123,7 @@ function mergeMessage(message: unknown): unknown {
 }
 
 /** Rewrite a tools/list reply, whether it came back as plain JSON or SSE. */
-export function mergeToolsListReply(body: string, type: string): string {
+function mergeToolsListReply(body: string, type: string): string {
   if (type.includes("application/json")) {
     try {
       return JSON.stringify(mergeMessage(JSON.parse(body)));

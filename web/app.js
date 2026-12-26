@@ -3,9 +3,6 @@
 const $ = (sel) => document.querySelector(sel);
 
 let currentConfig = null;
-let currentStatus = null;
-let statusTimer = null;
-let activityTimer = null;
 
 let tokenDeclined = false;
 
@@ -48,11 +45,11 @@ document.addEventListener("DOMContentLoaded", async () => {
   await refreshWatcher();
   await refreshActivity();
   renderSnippets();
-  statusTimer = setInterval(() => {
+  setInterval(() => {
     refreshStatus();
     refreshWatcher();
   }, 3000);
-  activityTimer = setInterval(refreshActivity, 3000);
+  setInterval(refreshActivity, 3000);
 });
 
 function bindUi() {
@@ -120,7 +117,6 @@ function fillWatcherForm(w) {
 async function refreshStatus() {
   try {
     const s = await api("/api/status");
-    currentStatus = s;
     const pill = $("#status-pill");
     if (!s.configured) {
       pill.textContent = "not configured";
