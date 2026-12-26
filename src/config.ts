@@ -8,6 +8,9 @@ import { DEFAULT_UPSTREAM_PORT } from "./upstream.js";
 
 const CONFIG_PATH = process.env.CONFIG_PATH || path.join(process.cwd(), "data/config.json");
 
+/** The config holds every secret in clear: only its owner may read it. */
+const CONFIG_MODE = 0o600;
+
 function generateAuthToken(): string {
   return crypto.randomBytes(32).toString("hex");
 }
@@ -59,7 +62,7 @@ export function loadConfig(): Config {
     const dir = path.dirname(CONFIG_PATH);
     if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
     const cfg = defaultConfig();
-    writeFileAtomicSync(CONFIG_PATH, JSON.stringify(cfg, null, 2));
+    writeFileAtomicSync(CONFIG_PATH, JSON.stringify(cfg, null, 2), CONFIG_MODE);
     return cfg;
   }
 
@@ -92,13 +95,12 @@ export function saveConfig(config: Config): void {
         result.error.issues.map((e) => `  - ${e.path.join(".")}: ${e.message}`).join("\n"),
     );
   }
-  writeFileAtomicSync(CONFIG_PATH, JSON.stringify(result.data, null, 2));
+  writeFileAtomicSync(CONFIG_PATH, JSON.stringify(result.data, null, 2), CONFIG_MODE);
 }
 
+/** The mask must contain a `*`: that is how a masked value sent back is recognised. */
 function maskSecret(secret: string): string {
-  if (!secret) return "";
-  if (secret.length < 10) return "***";
-  return `${secret.substring(0, 4)}${"*".repeat(12)}${secret.substring(secret.length - 4)}`;
+  return secret ? "***redacted***" : "";
 }
 
 export function getMaskedConfig(config: Config): Config {

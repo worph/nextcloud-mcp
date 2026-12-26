@@ -1,4 +1,5 @@
-// Regression tests for a config saved while a Beacon scan is running.
+// Regression tests for the Beacon scan route: a config saved while a scan is
+// running is kept, and announced credentials are not returned.
 // Runs against the compiled output: `npm test` (builds first).
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -29,7 +30,13 @@ dgram.createSocket = () => {
       if (probed) return;
       probed = true;
       setImmediate(() => {
-        const announce = { type: "announce", name: "claude", port: 1, tools: [{ name: "chat" }] };
+        const announce = {
+          type: "announce",
+          name: "claude",
+          port: 1,
+          tools: [{ name: "chat" }],
+          auth: { type: "bearer", token: "SIBLING-CANARY" },
+        };
         socket.emit("message", Buffer.from(JSON.stringify(announce)), { address: "192.0.2.1" });
         onProbe();
       });
@@ -93,4 +100,12 @@ test("a target mode changed during a scan is not overwritten", async () => {
   assert.equal(loadConfig().target.mode, "off");
   assert.equal(loadConfig().target.toolName, "");
   assert.equal(updates.length, 0);
+});
+
+test("a scan does not return the credentials a server announces", async () => {
+  onProbe = () => {};
+  const { body } = await scan();
+  assert.equal(body.servers.length, 1);
+  assert.equal(body.candidates.length, 1);
+  assert.ok(!JSON.stringify(body).includes("SIBLING-CANARY"), "announced token leaked");
 });

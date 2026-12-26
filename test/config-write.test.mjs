@@ -1,9 +1,10 @@
-// Regression test: a failed config write keeps the stored config.
+// Regression tests: a failed config write keeps the stored config, and the
+// config file is readable by its owner only.
 // Runs against the compiled output: `npm test` (builds first).
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readdirSync, readFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -32,4 +33,15 @@ test("a config write that fails keeps the previous file", () => {
   assert.match(res.stdout, /failed: EFBIG/, res.stderr);
   assert.equal(readFileSync(process.env.CONFIG_PATH, "utf-8"), before);
   assert.deepEqual(readdirSync(dir), ["config.json"], "no temporary file left behind");
+});
+
+test("the config file is created, and saved over a looser one, with mode 0600", () => {
+  const mode = () => statSync(process.env.CONFIG_PATH).mode & 0o777;
+  rmSync(process.env.CONFIG_PATH, { force: true });
+  const cfg = loadConfig();
+  assert.equal(mode(), 0o600);
+
+  chmodSync(process.env.CONFIG_PATH, 0o644);
+  saveConfig(cfg);
+  assert.equal(mode(), 0o600);
 });

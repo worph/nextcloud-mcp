@@ -8,6 +8,7 @@
 import * as dgram from "dgram";
 import { BEACON_MULTICAST_GROUP, DEFAULT_DISCOVERY_PORT } from "./mcp-announce.js";
 
+/** An announced server. Its `auth` is left out: the scan route returns this object. */
 export interface DiscoveredServer {
   name: string;
   description: string;
@@ -17,7 +18,6 @@ export interface DiscoveredServer {
   port: number;
   /** Source IP of the announce — useful for debugging. */
   remote: string;
-  auth?: { type: string; token?: string };
 }
 
 export async function discoverServers(
@@ -68,7 +68,6 @@ export async function discoverServers(
           port,
           tools,
           remote: rinfo.address,
-          auth: (msg.auth as DiscoveredServer["auth"]) ?? undefined,
         });
       } catch {
         /* ignore malformed */

@@ -28,6 +28,17 @@ test("masked config never exposes secrets", () => {
   assert.ok(!json.includes(current.target.directAuthToken), "directAuthToken leaked");
 });
 
+test("the mask reveals no part of a secret, and an unset secret stays empty", () => {
+  const current = currentConfig();
+  current.nextcloud.appPassword = "abcdefghij";
+  current.target.directAuthToken = "";
+  const masked = getMaskedConfig(current);
+  assert.equal(masked.nextcloud.appPassword, "***redacted***");
+  assert.equal(masked.server.apiToken, "***redacted***");
+  assert.equal(masked.server.upstreamAuthToken, "***redacted***");
+  assert.equal(masked.target.directAuthToken, "");
+});
+
 test("saving the masked config back keeps the real secrets", () => {
   const current = currentConfig();
   const saved = unmaskIncoming(getMaskedConfig(current), current);
