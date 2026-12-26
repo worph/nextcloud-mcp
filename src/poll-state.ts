@@ -85,7 +85,7 @@ function writeNow(): void {
 }
 
 /** Schedule a debounced write. Multiple update() calls within 1s coalesce. */
-export function savePollState(): void {
+function savePollState(): void {
   if (!cache) return;
   if (pendingWrite) return;
   pendingWrite = setTimeout(() => {
