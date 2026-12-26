@@ -180,7 +180,7 @@ async function refreshWatcher() {
         .join("");
     }
   } catch (e) {
-    /* ignore */
+    console.warn("watcher refresh failed", e);
   }
 }
 
@@ -218,7 +218,7 @@ async function refreshActivity() {
       })
       .join("");
   } catch (e) {
-    /* ignore */
+    console.warn("activity refresh failed", e);
   }
 }
 

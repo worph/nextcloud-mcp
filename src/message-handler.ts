@@ -19,6 +19,11 @@ import {
 
 const THINKING_PLACEHOLDER = "⏳ _Thinking…_";
 
+/** Max length of message/reply text kept in an activity event's `excerpt`. */
+const EXCERPT_MAX_CHARS = 160;
+/** Max length of error text kept in an activity event's `detail`. */
+const DETAIL_MAX_CHARS = 240;
+
 type TargetConfig = ReturnType<typeof loadConfig>["target"];
 
 function formatTimestamp(unixSec: number): string {
@@ -126,7 +131,7 @@ async function askLlm(
       kind: result.isError ? "llm_call_error" : "llm_call_ok",
       conversationToken: ctx.conversationToken,
       durationMs: dt,
-      excerpt: reply.slice(0, 160),
+      excerpt: reply.slice(0, EXCERPT_MAX_CHARS),
     });
     return reply;
   } catch (err) {
@@ -137,7 +142,7 @@ async function askLlm(
       kind: "llm_call_error",
       conversationToken: ctx.conversationToken,
       durationMs: dt,
-      detail: msg.slice(0, 240),
+      detail: msg.slice(0, DETAIL_MAX_CHARS),
     });
     return `${prefix}(failed to reach LLM: ${msg})`;
   }
@@ -163,7 +168,7 @@ async function deliverReply(
           kind: "reply_posted",
           conversationToken: ctx.conversationToken,
           conversationName: ctx.conversationName,
-          excerpt: reply.slice(0, 160),
+          excerpt: reply.slice(0, EXCERPT_MAX_CHARS),
           detail: `edited placeholder #${placeholderId}`,
         });
         return;
@@ -180,7 +185,7 @@ async function deliverReply(
       kind: "reply_posted",
       conversationToken: ctx.conversationToken,
       conversationName: ctx.conversationName,
-      excerpt: reply.slice(0, 160),
+      excerpt: reply.slice(0, EXCERPT_MAX_CHARS),
     });
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
@@ -188,7 +193,7 @@ async function deliverReply(
     recordActivity({
       kind: "reply_failed",
       conversationToken: ctx.conversationToken,
-      detail: msg.slice(0, 240),
+      detail: msg.slice(0, DETAIL_MAX_CHARS),
     });
   }
 }
@@ -211,7 +216,7 @@ export async function handle(input: DispatchInput): Promise<void> {
     conversationName: ctx.conversationName,
     actorId: ctx.actorId,
     actorDisplayName: ctx.actorDisplayName,
-    excerpt: ctx.message.slice(0, 160),
+    excerpt: ctx.message.slice(0, EXCERPT_MAX_CHARS),
   });
 
   // Verify target is ready before posting the placeholder — don't leave a

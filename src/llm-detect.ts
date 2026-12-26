@@ -3,12 +3,13 @@
  * announces. The rule is intentionally simple: a server qualifies if it
  * exposes at least one tool whose name matches the configured allowlist.
  *
- * Self-references (our own nextcloud-* servers) are always excluded.
+ * Self-references (our own servers, named exactly "nextcloud-mcp" or
+ * "nextcloud-talk-mcp") are always excluded.
  */
 
 import type { DiscoveredServer } from "./beacon-discover.js";
 
-const SELF_PREFIXES = ["nextcloud-mcp", "nextcloud-talk-mcp"];
+const SELF_NAMES = new Set(["nextcloud-mcp", "nextcloud-talk-mcp"]);
 
 export interface LlmCandidate {
   server: DiscoveredServer;
@@ -35,7 +36,7 @@ export function detectLlmServer(
 
   const candidates: LlmCandidate[] = [];
   for (const s of servers) {
-    if (SELF_PREFIXES.some((p) => s.name === p)) continue;
+    if (SELF_NAMES.has(s.name)) continue;
     const hit = s.tools.find((t) => hints.has(t.name.toLowerCase()));
     if (hit) candidates.push({ server: s, matchedTool: hit });
   }

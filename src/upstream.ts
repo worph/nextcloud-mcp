@@ -43,12 +43,7 @@ export async function writeEnv(env: UpstreamEnv): Promise<void> {
     `NEXTCLOUD_PASSWORD=${shQuote("NEXTCLOUD_PASSWORD", env.appPassword)}`,
     `AUTH_TOKEN=${shQuote("AUTH_TOKEN", env.authToken)}`,
   ];
-  const dir = path.dirname(ENV_PATH);
-  try {
-    await fs.mkdir(dir, { recursive: true });
-  } catch {
-    /* ignore */
-  }
+  await fs.mkdir(path.dirname(ENV_PATH), { recursive: true });
   await fs.writeFile(ENV_PATH, lines.join("\n") + "\n", { mode: 0o600 });
 }
 

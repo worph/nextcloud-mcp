@@ -36,7 +36,8 @@ export interface ActivityEvent {
   durationMs?: number;
 }
 
-const MAX_EVENTS = 50;
+/** Ring buffer capacity: older events are dropped beyond this count. */
+export const MAX_EVENTS = 50;
 const buffer: ActivityEvent[] = [];
 
 export function record(evt: Omit<ActivityEvent, "timestamp">): void {

@@ -1,7 +1,7 @@
 import express, { type Request, type Response, Router } from "express";
 import * as path from "path";
 import { fileURLToPath } from "url";
-import { recent as recentActivity, record as recordActivity } from "./activity-log.js";
+import { MAX_EVENTS, recent as recentActivity, record as recordActivity } from "./activity-log.js";
 import { requireApiToken } from "./auth.js";
 import { discoverServers } from "./beacon-discover.js";
 import {
@@ -339,8 +339,8 @@ function createApiRouter(deps: ApiDependencies): Router {
   // --- Activity feed (used by the UI) -----------------------------------
 
   router.get("/activity", (req: Request, res: Response) => {
-    const limit = Number(req.query.limit ?? 50);
-    res.json({ events: recentActivity(Math.max(1, Math.min(limit, 50))) });
+    const limit = Number(req.query.limit ?? MAX_EVENTS);
+    res.json({ events: recentActivity(Math.max(1, Math.min(limit, MAX_EVENTS))) });
   });
 
   return router;
