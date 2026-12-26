@@ -4,6 +4,9 @@ import type { IncomingMessage } from "http";
 import { callTalkTool, getTalkTools, TALK_TOOL_NAMES } from "./talk-mcp.js";
 import type { Config } from "./types.js";
 
+/** Longest silence accepted from the upstream while it answers a tools/list. */
+const LIST_TIMEOUT_MS = 30_000;
+
 /**
  * /mcp — one MCP server combining the upstream Nextcloud tools with our Talk
  * tools. Everything streams to the upstream untouched (sessions, resources,
@@ -30,6 +33,16 @@ export function createMcpProxy(getConfig: () => Config): RequestHandler {
     },
   };
 
+  const onProxyReq: NonNullable<Options["on"]>["proxyReq"] = (proxyReq, req, res) => {
+    fixRequestBody(proxyReq, req);
+    // http-proxy only aborts the upstream request when the client leaves while
+    // still sending its body. Without this, a client that gives up waiting
+    // leaves the request open for as long as the upstream stays silent.
+    res.once("close", () => {
+      if (!res.writableFinished) proxyReq.destroy();
+    });
+  };
+
   const onError: NonNullable<Options["on"]>["error"] = (err, _req, res) => {
     const msg = err instanceof Error ? err.message : String(err);
     console.warn("MCP proxy error:", msg);
@@ -48,9 +61,11 @@ export function createMcpProxy(getConfig: () => Config): RequestHandler {
   // Streaming pass-through: the default for every request.
   // No `ws`: upgrades are proxied outside Express and would skip the auth
   // middleware. MCP Streamable HTTP does not use WebSockets.
+  // No `proxyTimeout`: it is an idle timeout, and would cut quiet SSE streams
+  // and long tool calls.
   const passThrough = createProxyMiddleware({
     ...baseOptions,
-    on: { proxyReq: fixRequestBody, error: onError },
+    on: { proxyReq: onProxyReq, error: onError },
   });
 
   // Buffered variant, used only for tools/list so the reply can be rewritten.
@@ -58,9 +73,10 @@ export function createMcpProxy(getConfig: () => Config): RequestHandler {
   // with the response, so buffering it is safe.
   const listProxy = createProxyMiddleware({
     ...baseOptions,
+    proxyTimeout: LIST_TIMEOUT_MS,
     selfHandleResponse: true,
     on: {
-      proxyReq: fixRequestBody,
+      proxyReq: onProxyReq,
       error: onError,
       proxyRes: responseInterceptor(async (buffer, proxyRes) => {
         if (proxyRes.statusCode !== 200) return buffer;

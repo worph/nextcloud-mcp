@@ -14,7 +14,7 @@
  * (`watcher.maxLongPolls`) hold a long-poll for near-instant replies until
  * they have been quiet for `watcher.hotWindowSec`. Idle rooms hold nothing
  * open, so the bot pins at most `maxLongPolls` Nextcloud web workers instead
- * of one per room.
+ * of one per room. While the check keeps failing, it backs off.
  *
  * Rescans the full conversation list every 5 minutes (and whenever a tick
  * sees a room it does not know) to pick up newly-created rooms and drop rooms
@@ -22,6 +22,7 @@
  */
 
 import { record as recordActivity } from "./activity-log.js";
+import { backoffDelay } from "./backoff.js";
 import { loadConfig } from "./config.js";
 import { loadPollState } from "./poll-state.js";
 import {
@@ -33,6 +34,8 @@ import {
 import { RoomWatcher } from "./watcher-room.js";
 
 const RESCAN_INTERVAL_MS = 5 * 60 * 1000;
+/** Longest wait between room-list checks while they keep failing. */
+const TICK_BACKOFF_MAX_MS = 5 * 60 * 1000;
 /** Overlap between room-list checks, so activity on a boundary is not missed. */
 const TICK_SLACK_SEC = 2;
 
@@ -91,6 +94,8 @@ class WatcherManager {
   // Unix seconds at which the last successful room-list check started.
   private lastTickAt: number | null = null;
   private ticking = false;
+  // Room-list checks failed in a row; lengthens the wait before the next one.
+  private tickFailures = 0;
   // Bumped by every stop(). An in-flight rescan()/start() captures the value
   // before awaiting and bails out if it changed, so a stop always wins over
   // work that was already in progress when it was called.
@@ -101,8 +106,10 @@ class WatcherManager {
   // Unix seconds at which the last successful scan listed the rooms. Null
   // until the first scan after start(), whose rooms skip existing history.
   private lastScanAt: number | null = null;
-  // Canonical uid of the bot account (Talk's actorId), resolved at start().
+  // Canonical uid of the bot account (Talk's actorId). Holds the login name
+  // until a rescan has resolved it; watchers read the current value.
   private selfId: string | undefined;
+  private selfIdResolved = false;
   // Newest lastMessage.id seen per room. A room whose cursor is still behind
   // it (a failed catch-up, or one cut short by the read limit) is read again
   // at the next check, even when the room list no longer shows it.
@@ -124,20 +131,11 @@ class WatcherManager {
     this.state.running = true;
     this.lastScanAt = null;
     this.lastTickAt = null;
+    this.tickFailures = 0;
     this.latestMessageId.clear();
+    this.selfId = cfg.nextcloud.username;
+    this.selfIdResolved = false;
     console.log("WatcherManager: starting");
-    // The login name may differ from the uid Talk reports (email login,
-    // letter case, LDAP). Resolve it once; fall back to the login name.
-    try {
-      this.selfId = await getCurrentUserId();
-    } catch (err) {
-      console.warn(
-        "WatcherManager: could not resolve Nextcloud user id, using login name:",
-        err instanceof Error ? err.message : String(err),
-      );
-      this.selfId = cfg.nextcloud.username;
-    }
-    if (generation !== this.generation) return;
     await this.rescan();
     if (generation !== this.generation) return;
     this.state.rescanTimer = setInterval(
@@ -147,10 +145,37 @@ class WatcherManager {
     this.scheduleTick(generation);
   }
 
-  /** Next room-list check, re-reading the interval so a config change applies. */
+  /**
+   * The login name may differ from the uid Talk reports (email login, letter
+   * case, LDAP). Look the uid up; on failure keep the login name for now, and
+   * the next rescan tries again.
+   */
+  private async resolveSelfId(): Promise<void> {
+    const generation = this.generation;
+    try {
+      const uid = await getCurrentUserId();
+      if (generation !== this.generation) return;
+      this.selfId = uid;
+      this.selfIdResolved = true;
+    } catch (err) {
+      console.warn(
+        "WatcherManager: could not resolve Nextcloud user id, using login name until the next rescan:",
+        err instanceof Error ? err.message : String(err),
+      );
+    }
+  }
+
+  /**
+   * Next room-list check, re-reading the interval so a config change applies.
+   * After failed checks (server down, app password revoked) the wait grows.
+   */
   private scheduleTick(generation: number): void {
     if (generation !== this.generation || !this.state.running) return;
-    const ms = loadConfig().watcher.roomPollSec * 1000;
+    const pollMs = loadConfig().watcher.roomPollSec * 1000;
+    const ms =
+      this.tickFailures === 0
+        ? pollMs
+        : Math.max(pollMs, backoffDelay(pollMs, this.tickFailures, TICK_BACKOFF_MAX_MS));
     this.state.tickTimer = setTimeout(() => {
       void this.tick()
         .catch((err) => console.warn("WatcherManager: tick failed:", err))
@@ -181,6 +206,7 @@ class WatcherManager {
         rooms = res.rooms;
         if (res.modifiedBefore !== null) nextSince = res.modifiedBefore;
       } catch (err) {
+        if (generation === this.generation) this.tickFailures++;
         console.warn(
           "WatcherManager: room-list check failed:",
           err instanceof Error ? err.message : String(err),
@@ -188,6 +214,7 @@ class WatcherManager {
         return;
       }
       if (generation !== this.generation || !this.state.running) return;
+      this.tickFailures = 0;
       this.lastTickAt = nextSince;
 
       let unknownRoom = false;
@@ -328,12 +355,17 @@ class WatcherManager {
   /**
    * Reconcile the watcher set against the user's current room list. Starts
    * watchers for new rooms, stops watchers for rooms the user has left.
+   * Resolves the bot's uid first if that has not succeeded yet.
    * Idempotent; safe to call any time.
    */
   async rescan(): Promise<void> {
     if (!this.state.running) return;
     const generation = this.generation;
     const superseded = (): boolean => generation !== this.generation || !this.state.running;
+    if (!this.selfIdResolved) {
+      await this.resolveSelfId();
+      if (superseded()) return;
+    }
     const scanStartedAt = Math.floor(Date.now() / 1000);
     let rooms;
     try {
@@ -379,7 +411,7 @@ class WatcherManager {
         );
         const w = new RoomWatcher(token, meta.displayName, meta.type, {
           initialCursor,
-          selfId: this.selfId,
+          selfId: () => this.selfId,
         });
         this.rooms.set(token, w);
         w.activate();

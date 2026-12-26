@@ -22,6 +22,7 @@
  */
 
 import { record as recordActivity } from "./activity-log.js";
+import { backoffDelay } from "./backoff.js";
 import { loadConfig } from "./config.js";
 import { handle as handleMessage } from "./message-handler.js";
 import { loadPollState, updateDm } from "./poll-state.js";
@@ -40,9 +41,10 @@ export interface RoomWatcherOptions {
   initialCursor?: number;
   /**
    * Canonical Nextcloud uid of the bot account, as Talk reports it in
-   * `actorId`. Defaults to the configured login name.
+   * `actorId`. A function is read for every message, so a uid resolved after
+   * the watcher was created applies. Defaults to the configured login name.
    */
-  selfId?: string;
+  selfId?: string | (() => string | undefined);
 }
 
 /**
@@ -86,7 +88,7 @@ export class RoomWatcher {
   // Set when catchUp() is called during a pending run: read once more after it.
   private catchUpAgain = false;
   private readonly initialCursor: number;
-  private readonly selfId: string | undefined;
+  private readonly selfId: RoomWatcherOptions["selfId"];
   // When a human posts from another client (same userId but not our own id),
   // we suppress auto-response for `watcher.suppressAfterHumanSendSec` seconds.
   private suppressUntil = 0;
@@ -255,13 +257,12 @@ export class RoomWatcher {
       } catch (err) {
         if (ctrl.signal.aborted) return;
         const msg = err instanceof Error ? err.message : String(err);
-        const backoff = Math.min(
-          RoomWatcher.RETRY_BASE_MS * 2 ** failures,
+        const delay = backoffDelay(
+          RoomWatcher.RETRY_BASE_MS,
+          failures,
           RoomWatcher.RETRY_MAX_MS,
         );
         failures++;
-        // Jitter so watchers that fail together do not retry in lockstep.
-        const delay = Math.round(backoff * (0.5 + Math.random() * 0.5));
         console.warn(
           `RoomWatcher[${this.token}] poll error (retry in ${delay} ms):`,
           msg,
@@ -308,7 +309,8 @@ export class RoomWatcher {
 
   private async handleMessage(msg: TalkMessage): Promise<void> {
     const cfg = loadConfig();
-    const selfId = this.selfId || cfg.nextcloud.username;
+    const uid = typeof this.selfId === "function" ? this.selfId() : this.selfId;
+    const selfId = uid || cfg.nextcloud.username;
 
     // Skip system messages (edits, deletes, joins). Only regular chat.
     if (msg.messageType !== "comment") return;
